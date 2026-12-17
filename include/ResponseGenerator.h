@@ -143,7 +143,8 @@ private:
     std::string postProcess(const std::string& text) const;
     bool applyJsonReply(const std::string& raw, GenerateResult* result) const;
     std::string cacheKeyFor(const std::string& userInput,
-                            const std::vector<KnowledgeBase::Hit>& hits) const;
+                            const std::vector<KnowledgeBase::Hit>& hits,
+                            const DialogueMemory* memory) const;
     void emitStream(const std::string& text,
                     ILlmEngine::TokenCallback onToken) const;
     ILlmEngine* resolveIntentEngine() const;

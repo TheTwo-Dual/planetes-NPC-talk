@@ -44,8 +44,13 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 - The reply cache stores the raw model reply, not rendered text, so JSON state
   can be re-applied on a cache hit.
 - Cache key includes normalized user input, flags, game context, persona
-  willingness bucket and knowledge hits. A state-changing reply changes the
-  key on the next turn.
+  willingness bucket, knowledge hits, memory revision and recent dialogue. A
+  memory write or a state-changing reply changes the key on the next turn.
+- `MemoryBank::search` ranks hot/warm/cold together instead of returning the
+  first non-empty layer. Cold memory may enter the prompt as a low-confidence
+  impression when neither hot nor warm matches lexically.
+- `PromptBuilder` passes its `budget.memory` slice to `MemoryBank`; the
+  injection has a small floor so a cold hint still fits on short contexts.
 - All test executables must be registered in `EDAI_TEST_TARGETS` in
   `CMakeLists.txt`.
 
@@ -54,3 +59,6 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 `stage26_json_output_test` covers parser, prompt contract, generator JSON path,
 fallback, cache re-parse, persona state and role naming. Tests that assert the
 old emote prompt must set `enableJsonOutput = false`.
+
+`stage27_memory_context_test` covers cross-layer retrieval, cold fallback,
+summary retention on short follow-ups, and cache invalidation on memory writes.

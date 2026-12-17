@@ -230,12 +230,16 @@ std::string MockLlmEngine::extractSection(const std::string& prompt, const std::
 }
 
 std::string MockLlmEngine::extractFirstReference(const std::string& prompt) {
-    const std::string marker = "【参考资料】\n";
+    const std::string marker = "【参考资料】";
     const std::size_t start = prompt.find(marker);
     if (start == std::string::npos) {
         return std::string();
     }
-    std::size_t lineStart = start + marker.size();
+    std::size_t lineStart = prompt.find('\n', start);
+    if (lineStart == std::string::npos) {
+        return std::string();
+    }
+    ++lineStart;
     if (lineStart + 3 <= prompt.size() && prompt.compare(lineStart, 3, "1. ") == 0) {
         lineStart += 3;
     }

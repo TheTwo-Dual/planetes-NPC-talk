@@ -138,7 +138,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     result.jsonError.clear();
     result.npcEmotion.clear();
     const std::string knowledge = hits.empty() ? std::string() : hits.front().sentence;
-    const std::string cacheKey = cacheKeyFor(userInput, hits);
+    const std::string cacheKey = cacheKeyFor(userInput, hits, memory);
 
     // ---- Step 1/10 输入验证（InputValidator）--------------------------------
     emitPipelineStep(PipelineStep::InputValidation);
@@ -514,7 +514,8 @@ bool ResponseGenerator::applyJsonReply(const std::string& raw,
 
 std::string ResponseGenerator::cacheKeyFor(
     const std::string& userInput,
-    const std::vector<KnowledgeBase::Hit>& hits) const {
+    const std::vector<KnowledgeBase::Hit>& hits,
+    const DialogueMemory* memory) const {
     std::string normalizedInput = userInput;
     const std::string space = " \t\r\n";
     const std::size_t start = normalizedInput.find_first_not_of(space);
@@ -546,7 +547,15 @@ std::string ResponseGenerator::cacheKeyFor(
               << "|state=" << persona->currentState();
     }
     if (memoryBank_ != nullptr) {
-        scope << "|memory_role=" << memoryBank_->role();
+        scope << "|memory_role=" << memoryBank_->role()
+              << "|memory_rev=" << memoryBank_->revision();
+    }
+    if (memory != nullptr) {
+        const std::vector<ChatMessage> recent = memory->recent();
+        scope << "|recent=";
+        for (std::size_t i = 0; i < recent.size(); ++i) {
+            scope << recent[i].role << ':' << recent[i].content << ';';
+        }
     }
     const Entity& partner = promptBuilder_.dialoguePartner();
     scope << "|partner=" << partner.id << ":" << partner.name << ":"

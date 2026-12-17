@@ -62,6 +62,7 @@ MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
       directory_(directory.empty() ? std::string(".") : directory),
       currentSpeaker_("player"),
       currentTurn_(0),
+      revision_(0),
       enableLlmSummary_(false) {
     if (role_.empty()) {
         throw std::invalid_argument("MemoryBank role must not be empty");
@@ -82,6 +83,7 @@ bool MemoryBank::load() {
     warm_.clear();
     cold_.clear();
     currentTurn_ = 0;
+    ++revision_;
     std::ifstream in(filePath_.c_str());
     if (in.is_open()) {
         std::string line;
@@ -202,18 +204,46 @@ bool MemoryBank::appendMemory(const std::string& role, const std::string& conten
 }
 
 std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int topK) const {
-    std::vector<Hit> hits = searchLayer(hot_, query, topK, Layer::Hot);
-    if (!hits.empty()) {
+    std::vector<Hit> hits;
+    if (topK <= 0 || query.empty()) {
         return hits;
     }
-    hits = searchLayer(warm_, query, topK, Layer::Warm);
+
+    // Rank all layers together. Layer priority is a boost, not a hard filter:
+    // an old but strongly matching memory can still beat a recent weak match.
+    const int perLayer = std::max(topK * 2, topK);
+    auto collect = [&](const std::vector<LayerRecord>& records, Layer layer) {
+        const std::vector<Hit> layerHits = searchLayer(records, query, perLayer, layer);
+        const int layerBoost = layer == Layer::Hot ? 30 : (layer == Layer::Warm ? 15 : 0);
+        for (std::size_t i = 0; i < layerHits.size(); ++i) {
+            Hit hit = layerHits[i];
+            hit.score = hit.score * 10 + layerBoost +
+                        static_cast<int>(hit.emotionalWeight * 5.0);
+            hits.push_back(hit);
+        }
+    };
+    collect(hot_, Layer::Hot);
+    collect(warm_, Layer::Warm);
+    collect(cold_, Layer::Cold);
+
     if (!hits.empty()) {
+        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+            if (a.score != b.score) {
+                return a.score > b.score;
+            }
+            const int aLayer = a.layer == Layer::Hot ? 0 : (a.layer == Layer::Warm ? 1 : 2);
+            const int bLayer = b.layer == Layer::Hot ? 0 : (b.layer == Layer::Warm ? 1 : 2);
+            if (aLayer != bLayer) {
+                return aLayer < bLayer;
+            }
+            return a.text < b.text;
+        });
+        if (static_cast<int>(hits.size()) > topK) {
+            hits.resize(static_cast<std::size_t>(topK));
+        }
         return hits;
     }
-    hits = searchLayer(cold_, query, topK, Layer::Cold);
-    if (!hits.empty()) {
-        return hits;
-    }
+
     if (hot_.empty() && warm_.empty() && cold_.empty()) {
         if (topK <= 0 || query.empty() || records_.empty()) {
             return hits;
@@ -356,6 +386,9 @@ std::string MemoryBank::formatLayerDump(Layer layer) const {
 bool MemoryBank::compress() {
     const bool changed = compressLayers();
     rewriteLayerFiles();
+    if (changed) {
+        ++revision_;
+    }
     return changed;
 }
 
@@ -399,6 +432,16 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
 MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
     const std::string& query, int nCtx, bool includeCold,
     const std::string& currentAppearanceID) const {
+    InjectionBudget budget;
+    const int ctx = nCtx > 0 ? nCtx : 512;
+    budget.tokens = static_cast<int>(ctx * 0.3);
+    budget.includeCold = includeCold;
+    budget.appearanceID = currentAppearanceID;
+    return buildPromptInjection(query, budget);
+}
+
+MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
+    const std::string& query, const InjectionBudget& budget) const {
     PromptInjection injection;
     injection.tokens = 0;
     injection.hasHot = false;
@@ -406,10 +449,20 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
     injection.hasCold = false;
     injection.mistakenIdentity = false;
 
-    const int ctx = nCtx > 0 ? nCtx : 512;
-    int remaining = static_cast<int>(ctx * 0.3);
-    if (remaining < 1) {
-        remaining = 1;
+    int remaining = budget.tokens > 0 ? budget.tokens : 1;
+
+    std::vector<Hit> warmHits;
+    if (!query.empty()) {
+        warmHits = searchWarm(query, kWarmHitMax);
+    }
+
+    // Cold memory is normally explicit (search_memory tool), but when neither
+    // hot nor warm has a lexical match, let the strongest cold memory surface
+    // as a low-confidence impression instead of losing it forever.
+    bool includeCold = budget.includeCold;
+    if (!includeCold && !query.empty() && warmHits.empty() &&
+        searchLayer(hot_, query, 1, Layer::Hot).empty()) {
+        includeCold = true;
     }
 
     std::vector<std::string> coldLines;
@@ -421,7 +474,7 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
             const std::string line = certaintyPrefix(Layer::Cold) + snippet;
             if (estimateTokens(line) <= kColdTokenBudget) {
                 coldLines.push_back(line);
-                if (appearancesNear(currentAppearanceID, coldHits[0].appearanceID)) {
+                if (appearancesNear(budget.appearanceID, coldHits[0].appearanceID)) {
                     mistaken = true;
                 }
             }
@@ -429,18 +482,15 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
     }
 
     std::vector<std::string> warmLines;
-    if (!query.empty()) {
-        const std::vector<Hit> warmHits = searchWarm(query, kWarmHitMax);
-        int warmContent = 0;
-        for (std::size_t i = 0; i < warmHits.size(); ++i) {
-            const std::string line = certaintyPrefix(Layer::Warm) + warmHits[i].text;
-            const int cost = estimateTokens(line);
-            if (warmContent + cost > kWarmTokenBudget) {
-                break;
-            }
-            warmLines.push_back(line);
-            warmContent += cost;
+    int warmContent = 0;
+    for (std::size_t i = 0; i < warmHits.size(); ++i) {
+        const std::string line = certaintyPrefix(Layer::Warm) + warmHits[i].text;
+        const int cost = estimateTokens(line);
+        if (warmContent + cost > kWarmTokenBudget) {
+            break;
         }
+        warmLines.push_back(line);
+        warmContent += cost;
     }
 
     auto sectionCost = [](const char* label, const std::vector<std::string>& lines) {
@@ -589,6 +639,10 @@ std::size_t MemoryBank::size() const {
     return records_.size();
 }
 
+std::uint64_t MemoryBank::revision() const {
+    return revision_;
+}
+
 std::size_t MemoryBank::hotSize() const {
     return hot_.size();
 }
@@ -609,6 +663,7 @@ void MemoryBank::clear() {
     warm_.clear();
     cold_.clear();
     currentTurn_ = 0;
+    ++revision_;
     std::ofstream out(filePath_.c_str(), std::ios::trunc);
     std::ofstream hotOut(layerFilePath("hot").c_str(), std::ios::trunc);
     std::ofstream warmOut(layerFilePath("warm").c_str(), std::ios::trunc);
@@ -912,6 +967,7 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
     addToHot(text, weight, appearanceID, speakerId);
     compressLayers();
     rewriteLayerFiles();
+    ++revision_;
     return ok;
 }
 

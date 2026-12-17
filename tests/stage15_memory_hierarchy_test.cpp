@@ -120,8 +120,8 @@ int main() {
     std::cout << "===== hierarchy prompt =====\n" << prompt << "===== end =====\n";
     expectTrue("prompt_has_hot_label", prompt.find("【最近发生】") != std::string::npos);
     expectTrue("prompt_has_hot_prefix", prompt.find("记得：") != std::string::npos);
-    expectTrue("prompt_no_cold_without_tool",
-               prompt.find("【模糊的记忆】") == std::string::npos);
+    expectTrue("prompt_cold_fallback_without_tool",
+               prompt.find("【模糊的记忆】") != std::string::npos);
     const std::string weatherPrompt = builder.buildChatMl("闲聊天气", kbHits);
     std::cout << "===== weather prompt =====\n" << weatherPrompt << "===== end =====\n";
     expectTrue("prompt_has_warm_on_hit",

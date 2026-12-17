@@ -3,6 +3,7 @@
 
 #include "Tokenizer.h"
 
+#include <cstdint>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -41,6 +42,12 @@ public:
         bool hasWarm;
         bool hasCold;
         bool mistakenIdentity;
+    };
+
+    struct InjectionBudget {
+        int tokens = 0;
+        bool includeCold = false;
+        std::string appearanceID;
     };
 
     static constexpr std::size_t kMaxRecords = 100;
@@ -86,6 +93,8 @@ public:
     PromptInjection buildPromptInjection(const std::string& query, int nCtx,
                                          bool includeCold,
                                          const std::string& currentAppearanceID) const;
+    PromptInjection buildPromptInjection(const std::string& query,
+                                         const InjectionBudget& budget) const;
     bool compress();
     void setEnableLlmSummary(bool enable);
     void setWarmSummarizer(std::function<std::string(const std::string&)> summarizer);
@@ -97,6 +106,7 @@ public:
     const std::string& currentSpeaker() const;
     const std::string& currentAppearance() const;
     std::size_t size() const;
+    std::uint64_t revision() const;
     std::size_t hotSize() const;
     std::size_t warmSize() const;
     std::size_t coldSize() const;
@@ -153,6 +163,7 @@ private:
     std::vector<LayerRecord> warm_;
     std::vector<LayerRecord> cold_;
     int currentTurn_;
+    std::uint64_t revision_;
     bool enableLlmSummary_;
     std::function<std::string(const std::string&)> warmSummarizer_;
     std::function<std::string(const std::string&)> coldSummarizer_;
