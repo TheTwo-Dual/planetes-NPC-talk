@@ -201,6 +201,49 @@ expect_prompt_contains=当前好感度：60
 `malformed_json`、`quest_chain`、`item_grant`、`memory_tool`、
 `affection_gift`、`low_affection`。
 
+### 机器可读报告
+
+```bash
+./build_linux/scenario_eval --mock \
+  --workdir /tmp/scenario_eval \
+  --scenario-dir testdata/scenarios \
+  --json-report /tmp/scenario_report.json
+```
+
+报告包含每个场景的 `checks/passed/failures`，以及每轮的：
+
+- `prompt`：实际送进模型的完整 ChatML
+- `raw`：模型原始输出
+- `visible`：解析后给玩家看的文本
+- `jsonParsed` / `jsonError`
+- 工具状态、任务名、检索词、当前好感度
+
+失败场景也会写入报告，退出码仍为 `1`，方便 CI 和本地排查。
+
+### 微调数据导出
+
+```bash
+./build_linux/scenario_eval --mock \
+  --workdir /tmp/scenario_eval \
+  --scenario-dir testdata/scenarios \
+  --sft-jsonl /tmp/scenario_sft.jsonl
+```
+
+每行是一条 JSONL：
+
+```json
+{"kind":"dialogue","scenario":"铁匠的承诺","turn":1,"persona":"smith.txt","tools":false,"prompt":"<|im_start|>system...","completion":"{\"action\":\"抬头\",...}"}
+```
+
+- `kind=dialogue`：`prompt` 是场景运行时实际拼出的完整 ChatML，`completion`
+  是该轮最后一条 `mock_reply`，也就是你手写的目标回复。
+- `kind=intent`：只有 `tools=true` 的场景才有。`prompt` 是意图分类器 Prompt，
+  `completion` 是 `intent_reply`；没写就是 `NONE`，所以正常闲聊也会作为负例导出。
+- 只导出 `expect_json=true` 的轮次，`malformed_json` 这类故意坏输出不会进训练集。
+
+这不是自动生成的高质量语料，而是把场景里的黄金回复整理成可训练的 prompt/completion 对。
+等你微调模型时，可以拿它做 SFT 起点，再用真实模型跑 `--json-report` 对比失败项。
+
 运行全部示例场景：
 
 ```bash
@@ -238,7 +281,7 @@ expect_prompt_contains=当前好感度：60
 ```
 include/            公共头文件
 src/                实现（main.cpp 是 REPL 入口）
-tests/              41 个独立测试可执行文件
+tests/              43 个独立测试可执行文件
 data/               人设、知识库、世界书
 platform/           Linux / Windows 控制台适配
 third_party/        可选的 llama.cpp

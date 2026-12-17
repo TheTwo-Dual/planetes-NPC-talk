@@ -50,6 +50,7 @@ public:
         std::string text;
         GenerateMode mode;
         std::string prompt;
+        std::string rawModelText;
         std::string fallbackReason;
         bool usedMemoryTool;
         std::string toolQuery;

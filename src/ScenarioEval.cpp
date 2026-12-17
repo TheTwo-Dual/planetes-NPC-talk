@@ -436,6 +436,24 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
             checkInt(&result, turnNo, "affection", turn.expectAffection,
                      persona.affection());
         }
+
+        ScenarioTurnResult turnResult;
+        turnResult.turn = turnNo;
+        turnResult.user = turn.user;
+        turnResult.prompt = reply.prompt;
+        turnResult.raw = reply.rawModelText;
+        turnResult.visible = visible;
+        turnResult.jsonParsed = reply.jsonParsed;
+        turnResult.jsonError = reply.jsonError;
+        turnResult.usedActionTool = reply.usedActionTool;
+        turnResult.actionItem = reply.actionItem;
+        turnResult.usedQuestTool = reply.usedQuestTool;
+        turnResult.questName = reply.questName;
+        turnResult.usedMemoryTool = reply.usedMemoryTool;
+        turnResult.toolQuery = reply.toolQuery;
+        turnResult.affection = persona.affection();
+        result.turnResults.push_back(turnResult);
+
         if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {
             persona.applyTalkTurn("平静");
         }

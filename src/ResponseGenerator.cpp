@@ -163,6 +163,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         if (cached.hit) {
             result.mode = GenerateMode::Cache;
             bool parsed = false;
+            result.rawModelText = cached.value;
             if (flags_.enableJsonOutput) {
                 parsed = applyJsonReply(cached.value, &result);
             }
@@ -309,6 +310,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         const std::string llmText = runEngine(
             result.prompt, directStream ? onToken : ILlmEngine::TokenCallback(),
             flags_.enableJsonOutput);
+        result.rawModelText = llmText;
         if (llmText.empty()) {
             const std::string engineError = engine_->lastError();
             result.fallbackReason = engineError.empty()

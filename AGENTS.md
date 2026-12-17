@@ -40,8 +40,13 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   consumes `intent_reply` (or `NONE`) before the `mock_reply` queue. The runner
   also applies `Persona::applyUserInput`, writes the user turn to `MemoryBank`,
   and calls `applyTalkTurn` so affection and willingness behave like `main.cpp`.
-  `scenario_eval` is the CLI (`--scenario` or `--scenario-dir`);
-  `scenario_eval_test` runs every checked-in scenario in Mock mode.
+  `scenario_eval` is the CLI (`--scenario` or `--scenario-dir`). It can also
+  write `--json-report <file>` (prompt/raw/visible/tool state/affection per
+  turn) and `--sft-jsonl <file>` (last `mock_reply` as `kind=dialogue`
+  completion; `tools=true` turns also emit `kind=intent` rows from
+  `IntentClassifier::buildPrompt`, including `NONE` negatives). `expect_json=false`
+  turns are skipped. `scenario_eval_test` runs every checked-in scenario in Mock
+  mode.
 
 ## Invariants
 
@@ -49,6 +54,9 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `[动作]/[对话]` text protocol is the compatibility fallback.
 - A malformed JSON reply is not an engine failure: fall back to free text and do
   not write to the engine warning stream.
+- `GenerateResult::rawModelText` keeps the unparsed model output (or cached raw
+  value). Eval reports use it to distinguish model failures from renderer or
+  assertion failures.
 - The reply cache stores the raw model reply, not rendered text, so JSON state
   can be re-applied on a cache hit.
 - Cache key includes normalized user input, flags, game context, persona

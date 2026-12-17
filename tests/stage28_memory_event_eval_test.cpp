@@ -178,6 +178,7 @@ int main() {
         ++jsonValid;
     }
     expectTrue("eval_first_json", first.jsonParsed);
+    expectTrue("eval_first_raw", contains(first.rawModelText, "\"dialogue\""));
     expectTrue("eval_first_reply", contains(first.displayText, "碎星剑"));
     expectTrue("eval_writeback", memory.revision() > 0);
 

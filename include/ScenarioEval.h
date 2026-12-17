@@ -39,12 +39,30 @@ struct ScenarioFailure {
     std::string detail;
 };
 
+struct ScenarioTurnResult {
+    int turn = 0;
+    std::string user;
+    std::string prompt;
+    std::string raw;
+    std::string visible;
+    bool jsonParsed = false;
+    std::string jsonError;
+    bool usedActionTool = false;
+    std::string actionItem;
+    bool usedQuestTool = false;
+    std::string questName;
+    bool usedMemoryTool = false;
+    std::string toolQuery;
+    int affection = 0;
+};
+
 struct ScenarioResult {
     std::string name;
     int turns = 0;
     int checks = 0;
     int passed = 0;
     std::vector<ScenarioFailure> failures;
+    std::vector<ScenarioTurnResult> turnResults;
 
     bool ok() const { return checks > 0 && passed == checks; }
 };
