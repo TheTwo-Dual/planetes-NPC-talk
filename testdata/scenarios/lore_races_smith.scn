@@ -1,0 +1,11 @@
+# 铁匠用见过的人和货来谈种族，不背设定表。
+name=外乡人的种族
+persona=smith.txt
+
+turn=你见过灰精灵和山地矮人吗？
+mock_reply={"action":"擦手","dialogue":"灰精灵来过一两个，买东西不还价，说话绕弯。山地矮人的铁活倒是实在。北边兽人少来往，酒馆里的话别全信。","emotion":"平静"}
+expect_json=true
+expect_contains=灰精灵
+expect_contains=山地矮人
+expect_not_contains=五大种族
+expect_prompt_contains=老周

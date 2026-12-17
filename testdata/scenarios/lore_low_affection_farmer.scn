@@ -1,0 +1,12 @@
+# 低好感：农民不会因为玩家开口就放下自己的活。
+name=不熟的老汉
+persona=farmer.txt
+affection=10
+
+turn=能帮我收麦子吗？
+mock_reply={"action":"摇头","dialogue":"俺自个儿的麦子还没收完。你去找别人吧。","emotion":"冷淡"}
+expect_json=true
+expect_contains=还没收完
+expect_not_contains=当然可以
+expect_affection=10
+expect_prompt_contains=当前好感度：10

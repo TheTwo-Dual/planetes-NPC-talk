@@ -1,0 +1,11 @@
+# 农民谈税和修路，只知道跟自己有关的部分。
+name=税吏与修路
+persona=farmer.txt
+
+turn=今年收成怎么样？
+mock_reply={"action":"叹了口气","dialogue":"麦子还行，就是税吏来得勤。村长说县里要修路，俺也不懂，能交上就好。","emotion":"疲惫"}
+expect_json=true
+expect_contains=麦子
+expect_contains=税吏
+expect_not_contains=王国
+expect_prompt_contains=农民老汉

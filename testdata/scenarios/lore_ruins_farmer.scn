@@ -1,0 +1,12 @@
+# 废墟只是农民口中的旧墙，不是世界观解说。
+name=北坡的旧墙
+persona=farmer.txt
+
+turn=附近有什么废墟吗？
+mock_reply={"action":"指了指北边","dialogue":"北坡有一片塌了的墙，俺小时候就在那儿。老人说是大衰减留下的，谁知道呢。地里活忙，没人去看。","emotion":"平静"}
+expect_json=true
+expect_contains=北坡
+expect_contains=大衰减
+expect_not_contains=第四纪元
+expect_not_contains=卫星
+expect_prompt_contains=农民老汉

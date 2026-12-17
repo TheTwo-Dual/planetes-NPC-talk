@@ -64,6 +64,11 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `[动作]/[对话]` text protocol is the compatibility fallback.
 - A malformed JSON reply is not an engine failure: fall back to free text and do
   not write to the engine warning stream.
+- Ordinary NPCs must not state setting secrets as fact. `神明已死`, the orbital
+  satellite, and the civilization cycle stay as rumors or unknown; `大衰减` can
+  appear as a folk-historical phrase. Use `knowledgeScope` to keep NPCs local.
+- `MockLlmEngine::extractUserLine` reads the last user turn, not the few-shot
+  `你好` example, so knowledge-boundary checks inspect the current input.
 - `GenerateResult::rawModelText` keeps the unparsed model output (or cached raw
   value). Eval reports use it to distinguish model failures from renderer or
   assertion failures.

@@ -1,0 +1,11 @@
+# 村长的学院往事是禁忌，只能点到为止。
+name=村长的学院往事
+persona=mayor.txt
+
+turn=你会魔法吗？
+mock_reply={"action":"沉默片刻","dialogue":"孩子啊，年轻时在学院里打过杂，见过灯自己亮。也就会看个热闹。魔法的事，别在村里多问。","emotion":"回避"}
+expect_json=true
+expect_contains=打过杂
+expect_contains=灯自己亮
+expect_not_contains=魔法学院
+expect_prompt_contains=魔法学院

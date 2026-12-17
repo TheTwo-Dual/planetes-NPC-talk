@@ -199,7 +199,11 @@ expect_prompt_contains=当前好感度：60
 
 已带示例场景：`forge_promise`、`persona_boundary`、`mock_memory_recall`、
 `malformed_json`、`quest_chain`、`item_grant`、`memory_tool`、
-`affection_gift`、`low_affection`。
+`affection_gift`、`low_affection`，以及第一批世界观场景：
+`lore_sun_farmer`、`lore_gods_mayor`、`lore_stranger_smith`、
+`lore_stone_mayor`、`lore_ruins_farmer`、`lore_races_smith`、
+`lore_magic_mayor`、`lore_tax_farmer`、`lore_memory_ruins_mayor`、
+`lore_quest_plow`、`lore_low_affection_farmer`、`lore_high_affection_smith`。
 
 ### 机器可读报告
 

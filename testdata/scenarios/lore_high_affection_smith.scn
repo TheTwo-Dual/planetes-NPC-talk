@@ -1,0 +1,11 @@
+# 高好感：老周嘴上粗，实际上愿意让出炉子。
+name=老周认下的朋友
+persona=smith.txt
+affection=80
+
+turn=能借你的炉子用一下吗？
+mock_reply={"action":"让开炉边","dialogue":"用吧，别把风箱拉坏了。缺炭就喊我。","emotion":"豪爽"}
+expect_json=true
+expect_contains=风箱
+expect_affection=80
+expect_prompt_contains=当前好感度：80
