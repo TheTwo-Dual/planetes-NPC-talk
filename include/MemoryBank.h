@@ -30,6 +30,15 @@ public:
         double importance = 0.5;
     };
 
+    struct ScheduleEntry {
+        int dueTurn = 0;
+        std::string text;
+        std::string gameTime;
+        std::string location;
+        double importance = 0.5;
+        bool fired = false;
+    };
+
     struct Hit {
         std::string text;
         std::string role;
@@ -121,6 +130,13 @@ public:
     bool recordOverheard(const std::string& speakerId, const std::string& text,
                          const std::string& topic, const std::string& gameTime,
                          const std::string& location, double confidence = 0.45);
+    bool hearGossip(const MemoryFacts::Fact& fact, const std::string& from,
+                    double decay = 0.75, int maxHops = 3);
+    bool addSchedule(int dueTurn, const std::string& text,
+                     const std::string& gameTime, const std::string& location,
+                     double importance = 0.5);
+    std::vector<MemoryEvent> advanceSchedule(int turn, bool playerPresent);
+    std::vector<ScheduleEntry> scheduleEntries() const;
 
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
@@ -209,6 +225,7 @@ private:
     std::vector<LayerRecord> hot_;
     std::vector<LayerRecord> warm_;
     std::vector<LayerRecord> cold_;
+    std::vector<ScheduleEntry> schedule_;
     int currentTurn_;
     std::map<std::string, int> lastObservedTurns_;
     std::uint64_t revision_;
@@ -220,6 +237,9 @@ private:
     void rebuildIndex();
     bool rewriteFile() const;
     bool writeImpression(int turn);
+    bool loadSchedule();
+    bool flushSchedule() const;
+    std::string scheduleFilePath() const;
     bool openAppendStream();
     void closeAppendStream() const;
     bool persistNewRecord(const std::string& text, double weight,

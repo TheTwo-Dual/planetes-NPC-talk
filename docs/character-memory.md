@@ -2,7 +2,7 @@
 
 这份文档说明《Planetes》NPC 的“角色记忆”怎么实现。角色记忆指 NPC 自己的人生记忆：他经历过什么、认识谁、欠了谁、答应过什么、把什么东西放在了哪里。它不是玩家互动日志，也不是聊天窗口的替代品。
 
-Phase 1 和 Phase 2 已实现。Phase 3 已落地基础接口（日程事件、旁听、NPC 对 NPC 关系），完整的日程调度和传闻网络仍是后续计划。
+Phase 1 和 Phase 2 已实现。Phase 3 已落地日程调度、旁听、有限跳数的传闻传播和 NPC 对 NPC 关系；向量检索仍是后续计划。
 
 ## 1. 设计目标
 
@@ -279,7 +279,15 @@ location=市集
 - 事实的 `source=rumor`，`confidence` 由调用方传入并夹在 0.1–0.8。
 - 文本写成“你听<speaker>说：...”，Prompt 会放进“不确定”区，避免 NPC 把旁听当成亲历。
 
-当前版本只记录一手旁听，不自动向其他 NPC 传播。传播链、每传一手降低置信度、记录 `from=A` 属于后续工作。
+`MemoryBank::hearGossip(fact, from, decay, maxHops)` 负责把一条 rumor knowledge 事实传给另一个 NPC：
+
+- 记录 `heardFrom=from`、`origin=最初说话人`、`hops+1`。
+- 每传一手 `confidence *= decay`（默认 0.75），并夹在 0.1–0.8。
+- 文本去掉旧的“你听某人说：”前缀，再写成“你听<from>说：……”，避免嵌套。
+- `origin` 不能把传闻传回最初说话人；`hops >= maxHops` 时停止。
+- 目标 NPC 已经有同 key 事实时不重复写入，避免回传死循环。
+
+默认 `maxHops=3`，即一手旁听 → 二手转述 → 三手转述后停止。
 
 ### 5.3 NPC 对 NPC 的关系
 
@@ -295,22 +303,32 @@ bank.relation("npc:mayor").trust;  // +1
 - `PromptBuilder` 注入 `【你对<target>的关系】`，所以 NPC 对玩家和 NPC 对 NPC 使用同一套账本。
 - 对话生成时只注入当前 NPC 自己记得的版本，不注入“上帝视角”。
 
-### 5.4 后续工作
+### 5.4 日程调度
 
-- 日程调度器：按时间触发 `recordScheduleEvent`，并支持“玩家是否在场”。
-- 传闻网络：A 告诉 B 时自动复制事实、记录来源、降低置信度、避免回传死循环。
+`MemoryBank::addSchedule` / `advanceSchedule` 提供最小的日程调度：
+
+- `addSchedule(dueTurn, text, gameTime, location, importance)` 持久化到 `schedule_<role>.txt`。
+- `advanceSchedule(turn, playerPresent)` 触发所有到期且未触发的事件。
+- 玩家不在场时，事件文本追加“（当时玩家不在场）”，但 NPC 仍然记住。
+- 已触发标记会持久化，重复调用不会重复写入。
+
+### 5.5 后续工作
+
+- 更完整的日程系统：跨场景、跨 NPC 的全局时间线。
 - 关系事件：把“谁帮了谁、谁骗了谁”写成结构化事件，而不只靠关键词。
+- 传闻来源链的结构化展示：当前已有 `origin` / `heardFrom` / `hops`，还没有完整的传播图。
 - 向量检索：Phase 1/2/3 的检索仍是词法匹配；事实数量很大或需要同义召回时再引入向量层。向量只做召回，状态、来源、冲突规则仍由结构化层决定。
 
-### 5.5 代码位置
+### 5.6 代码位置
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/MemoryBank.cpp` | `observeTurn`、`recordScheduleEvent`、`recordOverheard` |
+| `src/MemoryBank.cpp` | `observeTurn`、`recordScheduleEvent`、`recordOverheard`、`hearGossip`、`addSchedule`、`advanceSchedule` |
 | `src/RelationshipBook.cpp` | `applyTurnFor`，按对象更新关系 |
 | `src/ResponseGenerator.cpp` | 用当前对话对象更新关系 |
 | `src/PromptBuilder.cpp` | 按当前对话对象注入关系块 |
 | `tests/stage31_phase3_memory_test.cpp` | NPC 关系、日程、旁听、持久化 |
+| `tests/stage32_schedule_gossip_test.cpp` | 日程触发、传闻传播链、跳数限制、来源持久化 |
 
 ## 6. 不做什么
 
@@ -359,3 +377,11 @@ Phase 3 基础接口的验收标准：
 - 旁听事实的文本带“你听<speaker>说”，不会被当成亲眼所见。
 - `observeTurn("npc:mayor", ...)` 只改 NPC 对市长的关系，不改玩家关系。
 - 关系、日程和旁听事实在 `flush`/`load` 后仍然存在。
+
+Phase 3 传播与调度的验收标准：
+
+- `advanceSchedule` 只触发到期事件，重复调用不重复写入。
+- 玩家不在场时，日程事件仍写入，并带“玩家不在场”标记。
+- 传闻每传一手置信度下降，`hops` 增加，`origin` 保持不变。
+- 超过 `maxHops` 不再传播，传回 `origin` 被拒绝。
+- 目标 NPC 已有同一事实时不重复写入。

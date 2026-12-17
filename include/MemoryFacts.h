@@ -22,6 +22,9 @@ public:
         double confidence = 0.9;
         double importance = 0.5;
         int turn = 0;
+        std::string origin;     // first speaker/source of a rumor
+        std::string heardFrom;  // who told this NPC
+        int hops = 0;           // 0 = direct, 1 = overheard, >1 = retold
     };
 
     MemoryFacts(std::string role, std::string directory = ".");
@@ -39,6 +42,7 @@ public:
                                 int tokenBudget = 180) const;
 
     std::size_t size() const;
+    bool containsKey(const std::string& key) const;
     void clear();
     const std::string& role() const;
     const std::string& filePath() const;
@@ -53,6 +57,7 @@ public:
                                 std::vector<Fact>* facts);
     static std::string sourceLabel(const std::string& source);
     static std::string keyOf(const Fact& fact);
+    static std::string stripAttribution(const std::string& text);
 
 private:
     std::string role_;

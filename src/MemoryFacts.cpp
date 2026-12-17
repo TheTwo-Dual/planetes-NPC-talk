@@ -125,16 +125,16 @@ bool MemoryFacts::load() {
         }
         std::vector<std::string> parts;
         std::size_t start = 0;
-        for (int i = 0; i < 10; ++i) {
+        while (true) {
             const std::size_t pos = line.find('|', start);
             if (pos == std::string::npos) {
+                parts.push_back(line.substr(start));
                 break;
             }
             parts.push_back(line.substr(start, pos - start));
             start = pos + 1;
         }
-        parts.push_back(line.substr(start));
-        if (parts.size() != 11) {
+        if (parts.size() != 11 && parts.size() != 14) {
             continue;
         }
         Fact fact;
@@ -155,6 +155,15 @@ bool MemoryFacts::load() {
         fact.gameTime = parts[8];
         fact.location = parts[9];
         fact.text = parts[10];
+        if (parts.size() == 14) {
+            fact.origin = parts[11];
+            fact.heardFrom = parts[12];
+            try {
+                fact.hops = std::stoi(parts[13]);
+            } catch (const std::exception&) {
+                fact.hops = 0;
+            }
+        }
         if (!fact.subject.empty() && !fact.predicate.empty() && !fact.object.empty()) {
             facts_.push_back(fact);
         }
@@ -179,7 +188,10 @@ bool MemoryFacts::flush() {
             << fact.turn << "|"
             << sanitizeField(fact.gameTime) << "|"
             << sanitizeField(fact.location) << "|"
-            << sanitizeField(fact.text) << "\n";
+            << sanitizeField(fact.text) << "|"
+            << sanitizeField(fact.origin) << "|"
+            << sanitizeField(fact.heardFrom) << "|"
+            << fact.hops << "\n";
     }
     return static_cast<bool>(out);
 }
@@ -247,6 +259,13 @@ bool MemoryFacts::addOrUpdate(const Fact& input) {
         existing.confidence = std::max(existing.confidence, fact.confidence);
         existing.importance = std::max(existing.importance, fact.importance);
         existing.turn = std::max(existing.turn, fact.turn);
+        if (!fact.origin.empty()) {
+            existing.origin = fact.origin;
+        }
+        if (!fact.heardFrom.empty()) {
+            existing.heardFrom = fact.heardFrom;
+        }
+        existing.hops = std::max(existing.hops, fact.hops);
         return flush();
     }
     facts_.push_back(fact);
@@ -398,6 +417,15 @@ std::size_t MemoryFacts::size() const {
     return facts_.size();
 }
 
+bool MemoryFacts::containsKey(const std::string& key) const {
+    for (std::size_t i = 0; i < facts_.size(); ++i) {
+        if (keyOf(facts_[i]) == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void MemoryFacts::clear() {
     facts_.clear();
     flush();
@@ -413,6 +441,18 @@ const std::string& MemoryFacts::filePath() const {
 
 std::string MemoryFacts::keyOf(const Fact& fact) {
     return trim(fact.subject) + "|" + trim(fact.predicate) + "|" + trim(fact.object);
+}
+
+std::string MemoryFacts::stripAttribution(const std::string& text) {
+    std::string out = trim(text);
+    if (!startsWith(out, "你听")) {
+        return out;
+    }
+    const std::size_t marker = out.find("说：");
+    if (marker == std::string::npos) {
+        return out;
+    }
+    return trim(out.substr(marker + std::string("说：").size()));
 }
 
 std::string MemoryFacts::sourceLabel(const std::string& source) {

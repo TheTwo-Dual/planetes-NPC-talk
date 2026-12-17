@@ -88,6 +88,7 @@ bool MemoryBank::load() {
     cold_.clear();
     facts_.load();
     relationships_.load();
+    loadSchedule();
     currentTurn_ = 0;
     lastObservedTurns_.clear();
     ++revision_;
@@ -128,7 +129,8 @@ bool MemoryBank::load() {
     }
     currentTurn_ = std::max(maxTurn, static_cast<int>(records_.size()));
     return !records_.empty() || loadedHot || loadedWarm || loadedCold ||
-           facts_.size() > 0 || relationships_.size() > 0;
+           facts_.size() > 0 || relationships_.size() > 0 ||
+           !schedule_.empty();
 }
 
 bool MemoryBank::flush() {
@@ -146,6 +148,9 @@ bool MemoryBank::flush() {
         ok = false;
     }
     if (!relationships_.flush()) {
+        ok = false;
+    }
+    if (!flushSchedule()) {
         ok = false;
     }
     return ok;
@@ -323,6 +328,166 @@ bool MemoryBank::observeTurn(const std::string& target, const std::string& userI
     return changed;
 }
 
+bool MemoryBank::hearGossip(const MemoryFacts::Fact& input,
+                            const std::string& from, double decay, int maxHops) {
+    if (input.source != "rumor" || input.predicate != "knowledge") {
+        return false;
+    }
+    const std::string speaker = trim(from);
+    if (speaker.empty() || speaker == role_ || input.origin == role_ ||
+        input.hops >= maxHops) {
+        return false;
+    }
+
+    MemoryFacts::Fact fact = input;
+    fact.subject = input.subject.empty() ? speaker : input.subject;
+    fact.source = "rumor";
+    fact.origin = input.origin.empty() ? speaker : input.origin;
+    fact.heardFrom = speaker;
+    fact.hops = input.hops + 1;
+    fact.confidence = std::min(0.8, std::max(0.1, input.confidence * decay));
+    fact.text = "你听" + speaker + "说：" +
+                MemoryFacts::stripAttribution(input.text);
+    fact.turn = std::max(1, currentTurn_);
+    if (facts_.containsKey(MemoryFacts::keyOf(fact))) {
+        return false;
+    }
+
+    MemoryEvent event;
+    event.text = "听" + speaker + "说起：" + MemoryFacts::stripAttribution(input.text);
+    event.speakerId = speaker;
+    event.eventType = "overheard";
+    event.gameTime = input.gameTime;
+    event.location = input.location;
+    event.importance = 0.35;
+    const bool appended = appendEvent(event);
+    fact.turn = std::max(1, currentTurn_);
+    const bool stored = facts_.addOrUpdate(fact);
+    if (appended || stored) {
+        ++revision_;
+    }
+    return stored;
+}
+
+bool MemoryBank::addSchedule(int dueTurn, const std::string& text,
+                             const std::string& gameTime,
+                             const std::string& location, double importance) {
+    const std::string cleaned = trim(text);
+    if (dueTurn <= 0 || cleaned.empty()) {
+        return false;
+    }
+    ScheduleEntry entry;
+    entry.dueTurn = dueTurn;
+    entry.text = cleaned;
+    entry.gameTime = trim(gameTime);
+    entry.location = trim(location);
+    entry.importance = std::min(1.0, std::max(0.0, importance));
+    schedule_.push_back(entry);
+    return flushSchedule();
+}
+
+std::vector<MemoryBank::MemoryEvent> MemoryBank::advanceSchedule(
+    int turn, bool playerPresent) {
+    std::vector<MemoryEvent> fired;
+    for (std::size_t i = 0; i < schedule_.size(); ++i) {
+        ScheduleEntry& entry = schedule_[i];
+        if (entry.fired || entry.dueTurn > turn) {
+            continue;
+        }
+        std::string text = entry.text;
+        if (!playerPresent) {
+            text += "（当时玩家不在场）";
+        }
+        if (!recordScheduleEvent(text, entry.gameTime, entry.location,
+                                 entry.importance)) {
+            continue;
+        }
+        entry.fired = true;
+        MemoryEvent event;
+        event.text = text;
+        event.speakerId = role_;
+        event.eventType = "schedule";
+        event.gameTime = entry.gameTime;
+        event.location = entry.location;
+        event.importance = entry.importance;
+        fired.push_back(event);
+    }
+    if (!fired.empty()) {
+        flushSchedule();
+        ++revision_;
+    }
+    return fired;
+}
+
+std::vector<MemoryBank::ScheduleEntry> MemoryBank::scheduleEntries() const {
+    return schedule_;
+}
+
+bool MemoryBank::loadSchedule() {
+    schedule_.clear();
+    std::ifstream in(scheduleFilePath().c_str());
+    if (!in.is_open()) {
+        return false;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        std::vector<std::string> parts;
+        std::size_t start = 0;
+        while (true) {
+            const std::size_t pos = line.find('|', start);
+            if (pos == std::string::npos) {
+                parts.push_back(line.substr(start));
+                break;
+            }
+            parts.push_back(line.substr(start, pos - start));
+            start = pos + 1;
+        }
+        if (parts.size() != 6) {
+            continue;
+        }
+        ScheduleEntry entry;
+        try {
+            entry.dueTurn = std::stoi(parts[0]);
+            entry.fired = std::stoi(parts[1]) != 0;
+            entry.importance = std::stod(parts[2]);
+        } catch (const std::exception&) {
+            continue;
+        }
+        entry.gameTime = parts[3];
+        entry.location = parts[4];
+        entry.text = parts[5];
+        if (entry.dueTurn > 0 && !entry.text.empty()) {
+            schedule_.push_back(entry);
+        }
+    }
+    return !schedule_.empty();
+}
+
+bool MemoryBank::flushSchedule() const {
+    std::ofstream out(scheduleFilePath().c_str(), std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < schedule_.size(); ++i) {
+        const ScheduleEntry& entry = schedule_[i];
+        out << entry.dueTurn << "|"
+            << (entry.fired ? 1 : 0) << "|"
+            << formatWeight(entry.importance) << "|"
+            << sanitizeField(entry.gameTime) << "|"
+            << sanitizeField(entry.location) << "|"
+            << sanitizeField(entry.text) << "\n";
+    }
+    return static_cast<bool>(out);
+}
+
+std::string MemoryBank::scheduleFilePath() const {
+    return joinPath(directory_, "schedule_" + role_ + ".txt");
+}
+
 bool MemoryBank::recordScheduleEvent(const std::string& text,
                                      const std::string& gameTime,
                                      const std::string& location,
@@ -364,6 +529,9 @@ bool MemoryBank::recordOverheard(const std::string& speakerId,
     fact.turn = std::max(1, currentTurn_);
     fact.gameTime = gameTime;
     fact.location = location;
+    fact.origin = speaker;
+    fact.heardFrom = speaker;
+    fact.hops = 1;
     const bool stored = facts_.addOrUpdate(fact);
     if (appended || stored) {
         ++revision_;
@@ -878,6 +1046,8 @@ void MemoryBank::clear() {
     cold_.clear();
     facts_.clear();
     relationships_.clear();
+    schedule_.clear();
+    flushSchedule();
     currentTurn_ = 0;
     lastObservedTurns_.clear();
     ++revision_;

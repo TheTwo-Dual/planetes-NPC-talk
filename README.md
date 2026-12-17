@@ -12,13 +12,13 @@ C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引�
 - 长期记忆以结构化事件写入：`eventType`、`location`、`gameTime`、`importance` 与说话人/外观一起保存；hot/warm/cold 是检索视图。
 - 角色事实记忆：身份、债务、承诺、物品、任务和传闻独立存储，带来源与状态；Prompt 只注入最相关的 3–5 条。
 - 关系账本：对每个对象分别记录信任、人情债、恩怨；关系在 Prompt 拼装前更新，玩家能立刻感到态度变化。
-- NPC 对 NPC：关系按对话对象区分；日程事件和旁听事件进入 NPC 自己的记忆，旁听以“你听某人说”的不确定事实保存。
+- NPC 对 NPC：关系按对话对象区分；日程事件和旁听事件进入 NPC 自己的记忆，旁听以“你听某人说”的不确定事实保存，并支持有限跳数的传闻传播。
 - 人生记忆：persona 的 `life_memory` 字段按当前话题注入，不依赖玩家互动记录。
 - 长期记忆跨层统一排序：hot/warm/cold 同时检索，IDF 降低常见词干扰；重要事件保留更久，冷记忆在近期只有弱命中时以低置信度回退。
 - 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
 - **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
 - 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
-- 47 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
+- 48 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
 - 角色记忆设计见 [docs/character-memory.md](docs/character-memory.md)。
 
 ## 构建

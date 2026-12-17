@@ -97,8 +97,12 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 - `MemoryBank::recordScheduleEvent` writes `eventType=schedule` events with
   location/game time. `recordOverheard` writes an `eventType=overheard` event
   plus a `subject=<speaker>`, `predicate=knowledge`, `source=rumor` fact whose
-  text starts with `你听<speaker>说`. Phase 3 currently records one-hop gossip;
-  propagation and scheduling remain future work.
+  text starts with `你听<speaker>说`.
+- Facts persist rumor provenance (`origin`, `heardFrom`, `hops`) as optional
+  trailing fields; 11-field files still load. `hearGossip` decays confidence,
+  rejects returns to `origin`, stops at `maxHops`, and skips duplicate keys.
+- `addSchedule`/`advanceSchedule` persist `schedule_<role>.txt`; due entries
+  fire once, and absent-player events get a “玩家不在场” note.
 - `ResponseGenerator::emitMemoryWriteback` calls `appendEvent` and then
   `MemoryBank::recordTurnFacts`, so rule extraction runs on every successful
   reply. `AddItem` and `StartQuest` also write facts directly.
@@ -149,6 +153,10 @@ rumor separation, and periodic `impression` facts.
 `stage31_phase3_memory_test` covers NPC-to-NPC relationship targets, schedule
 event metadata, one-hop overheard gossip, attribution/source preservation, and
 persistence across `flush`/`load`.
+
+`stage32_schedule_gossip_test` covers due/one-shot schedule dispatch, absent
+player notes, multi-hop rumor decay, origin/return protection, max-hop limits,
+and provenance persistence.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,
