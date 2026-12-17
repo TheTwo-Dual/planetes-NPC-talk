@@ -132,6 +132,10 @@ public:
                          const std::string& location, double confidence = 0.45);
     bool hearGossip(const MemoryFacts::Fact& fact, const std::string& from,
                     double decay = 0.75, int maxHops = 3);
+    bool recordRelationshipEvent(const std::string& target,
+                                  const std::string& action,
+                                  const std::string& detail = std::string(),
+                                  double importance = 0.6);
     bool addSchedule(int dueTurn, const std::string& text,
                      const std::string& gameTime, const std::string& location,
                      double importance = 0.5);

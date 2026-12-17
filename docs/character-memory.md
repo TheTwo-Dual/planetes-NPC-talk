@@ -312,23 +312,37 @@ bank.relation("npc:mayor").trust;  // +1
 - 玩家不在场时，事件文本追加“（当时玩家不在场）”，但 NPC 仍然记住。
 - 已触发标记会持久化，重复调用不会重复写入。
 
-### 5.5 后续工作
+### 5.5 关系事件
+
+`MemoryBank::recordRelationshipEvent(target, action, detail, importance)` 给游戏逻辑一个显式入口，不依赖自然语言关键词：
+
+```cpp
+bank.recordRelationshipEvent("npc:mayor", "help", "修屋顶", 0.7);
+bank.recordRelationshipEvent("npc:mayor", "betray", "泄露秘密", 0.8);
+```
+
+- `action` 支持 `help` / `gift` / `rescue`、`betray` / `lie` / `threaten`、`apologize`、`owe`、`repay`。
+- 同时更新关系账本、写一条 `eventType=relation` 的事件、写一条 `predicate=relation_event` 的事实。
+- 事实的 `object` 带目标、动作和回合，避免同一目标的多条关系事件互相覆盖。
+- 这类事实来源为 `witnessed`，因为它来自游戏逻辑确认发生的事，不是玩家口述。
+
+### 5.6 后续工作
 
 - 更完整的日程系统：跨场景、跨 NPC 的全局时间线。
-- 关系事件：把“谁帮了谁、谁骗了谁”写成结构化事件，而不只靠关键词。
 - 传闻来源链的结构化展示：当前已有 `origin` / `heardFrom` / `hops`，还没有完整的传播图。
 - 向量检索：Phase 1/2/3 的检索仍是词法匹配；事实数量很大或需要同义召回时再引入向量层。向量只做召回，状态、来源、冲突规则仍由结构化层决定。
 
-### 5.6 代码位置
+### 5.7 代码位置
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/MemoryBank.cpp` | `observeTurn`、`recordScheduleEvent`、`recordOverheard`、`hearGossip`、`addSchedule`、`advanceSchedule` |
+| `src/MemoryBank.cpp` | `observeTurn`、`recordScheduleEvent`、`recordOverheard`、`hearGossip`、`recordRelationshipEvent`、`addSchedule`、`advanceSchedule` |
 | `src/RelationshipBook.cpp` | `applyTurnFor`，按对象更新关系 |
 | `src/ResponseGenerator.cpp` | 用当前对话对象更新关系 |
 | `src/PromptBuilder.cpp` | 按当前对话对象注入关系块 |
 | `tests/stage31_phase3_memory_test.cpp` | NPC 关系、日程、旁听、持久化 |
 | `tests/stage32_schedule_gossip_test.cpp` | 日程触发、传闻传播链、跳数限制、来源持久化 |
+| `tests/stage33_relation_event_test.cpp` | 显式关系事件、账本变化、事实持久化 |
 
 ## 6. 不做什么
 
@@ -385,3 +399,11 @@ Phase 3 传播与调度的验收标准：
 - 传闻每传一手置信度下降，`hops` 增加，`origin` 保持不变。
 - 超过 `maxHops` 不再传播，传回 `origin` 被拒绝。
 - 目标 NPC 已有同一事实时不重复写入。
+
+Phase 3 关系事件的验收标准：
+
+- `recordRelationshipEvent("npc:mayor", "help", ...)` 提高对市长的信任。
+- `betray` 降低信任并增加恩怨，`apologize` 降低恩怨。
+- `owe` / `repay` 分别增加和减少人情债。
+- 每次调用都写入 `eventType=relation` 的事件和 `predicate=relation_event` 的事实。
+- 关系事件在 `flush`/`load` 后仍然存在。

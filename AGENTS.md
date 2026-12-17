@@ -103,6 +103,10 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   rejects returns to `origin`, stops at `maxHops`, and skips duplicate keys.
 - `addSchedule`/`advanceSchedule` persist `schedule_<role>.txt`; due entries
   fire once, and absent-player events get a “玩家不在场” note.
+- `recordRelationshipEvent(target, action, detail)` is the explicit game-logic
+  path for help/betray/apologize/owe/repay. It updates the ledger, writes an
+  `eventType=relation` event, and stores a `predicate=relation_event` fact whose
+  object includes target/action/turn.
 - `ResponseGenerator::emitMemoryWriteback` calls `appendEvent` and then
   `MemoryBank::recordTurnFacts`, so rule extraction runs on every successful
   reply. `AddItem` and `StartQuest` also write facts directly.
@@ -157,6 +161,9 @@ persistence across `flush`/`load`.
 `stage32_schedule_gossip_test` covers due/one-shot schedule dispatch, absent
 player notes, multi-hop rumor decay, origin/return protection, max-hop limits,
 and provenance persistence.
+
+`stage33_relation_event_test` covers explicit relationship actions, ledger
+deltas, relation event/fact writeback, and persistence.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,

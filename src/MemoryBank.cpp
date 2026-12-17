@@ -369,6 +369,61 @@ bool MemoryBank::hearGossip(const MemoryFacts::Fact& input,
     return stored;
 }
 
+bool MemoryBank::recordRelationshipEvent(const std::string& target,
+                                          const std::string& action,
+                                          const std::string& detail,
+                                          double importance) {
+    const std::string who = trim(target);
+    const std::string what = trim(action);
+    if (who.empty() || what.empty()) {
+        return false;
+    }
+    const int turn = std::max(1, currentTurn_ + 1);
+    int trustDelta = 0;
+    int debtDelta = 0;
+    int grudgeDelta = 0;
+    if (what == "help" || what == "gift" || what == "rescue") {
+        trustDelta = 1;
+    } else if (what == "betray" || what == "lie" || what == "threaten") {
+        trustDelta = -2;
+        grudgeDelta = 1;
+    } else if (what == "apologize") {
+        grudgeDelta = -1;
+    } else if (what == "owe") {
+        debtDelta = 1;
+    } else if (what == "repay") {
+        debtDelta = -1;
+    }
+    const std::string note = what + (detail.empty() ? std::string() : "：" + trim(detail));
+    if (trustDelta != 0 || debtDelta != 0 || grudgeDelta != 0) {
+        relationships_.adjust(who, trustDelta, debtDelta, grudgeDelta, note, turn);
+    }
+
+    const std::string description =
+        "对" + who + "：" + note;
+    MemoryEvent event;
+    event.text = description;
+    event.speakerId = role_;
+    event.eventType = "relation";
+    event.importance = importance;
+    const bool appended = appendEvent(event);
+
+    MemoryFacts::Fact fact;
+    fact.subject = role_;
+    fact.predicate = "relation_event";
+    fact.object = who + ":" + what + ":" + std::to_string(turn);
+    fact.text = description;
+    fact.source = "witnessed";
+    fact.confidence = 0.9;
+    fact.importance = importance;
+    fact.turn = std::max(1, currentTurn_);
+    const bool stored = facts_.addOrUpdate(fact);
+    if (appended || stored) {
+        ++revision_;
+    }
+    return appended || stored;
+}
+
 bool MemoryBank::addSchedule(int dueTurn, const std::string& text,
                              const std::string& gameTime,
                              const std::string& location, double importance) {
