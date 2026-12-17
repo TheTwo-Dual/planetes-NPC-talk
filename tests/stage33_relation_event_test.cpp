@@ -33,6 +33,17 @@ const MemoryFacts::Fact* findPredicate(const std::vector<MemoryFacts::Fact>& fac
     return nullptr;
 }
 
+std::size_t countPredicate(const std::vector<MemoryFacts::Fact>& facts,
+                           const std::string& predicate) {
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < facts.size(); ++i) {
+        if (facts[i].predicate == predicate) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 bool hasEventType(const std::vector<MemoryBank::Hit>& hits,
                   const std::string& eventType) {
     for (std::size_t i = 0; i < hits.size(); ++i) {
@@ -79,6 +90,9 @@ int main() {
     expectTrue("repay_event",
                bank.recordRelationshipEvent("npc:mayor", "repay", "还人情", 0.5));
     expectTrue("repay_debt", bank.relation("npc:mayor").debt == 0);
+    const std::vector<MemoryFacts::Fact> allFacts =
+        bank.searchFacts("", 16, false);
+    expectTrue("relation_fact_count", countPredicate(allFacts, "relation_event") == 5);
 
     expectTrue("flush", bank.flush());
     MemoryBank reloaded("stage33npc", dir);

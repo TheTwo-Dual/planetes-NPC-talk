@@ -2,6 +2,7 @@
 #include "MemoryFacts.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -130,7 +131,29 @@ int main() {
     expectTrue("gossip_no_return_to_origin",
                hopTwo != nullptr && !chief.hearGossip(*hopTwo, "老周", 0.75, 3));
 
-    std::cout << "===== 3. Gossip persistence =====\n";
+    std::cout << "===== 3. Legacy fact format =====\n";
+    const std::string legacyDir = dir + "/legacy";
+    std::filesystem::create_directories(legacyDir);
+    {
+        std::ofstream out((legacyDir + "/memory_facts_legacy.txt").c_str(),
+                          std::ios::trunc);
+        out << "player|identity|旅人|witnessed|active|0.90|0.60|1|第1天|村口|你是旅人\n";
+    }
+    MemoryFacts legacy("legacy", legacyDir);
+    expectTrue("legacy_load", legacy.load());
+    const std::vector<MemoryFacts::Fact> legacyFacts =
+        legacy.search("", 4, false);
+    expectTrue("legacy_size", legacyFacts.size() == 1);
+    expectTrue("legacy_defaults",
+               !legacyFacts.empty() && legacyFacts[0].hops == 0 &&
+                   legacyFacts[0].origin.empty() &&
+                   legacyFacts[0].heardFrom.empty());
+    expectTrue("legacy_flush", legacy.flush());
+    MemoryFacts legacyReloaded("legacy", legacyDir);
+    expectTrue("legacy_reload", legacyReloaded.load());
+    expectTrue("legacy_reload_size", legacyReloaded.size() == 1);
+
+    std::cout << "===== 4. Gossip persistence =====\n";
     expectTrue("gossip_flush", b.flush());
     MemoryBank reloadedB("stage32b", dir);
     expectTrue("gossip_reload", reloadedB.load());
