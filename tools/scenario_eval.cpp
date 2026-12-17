@@ -111,7 +111,10 @@ bool writeJsonReport(const std::string& path,
                 }
                 out << "\"" << jsonEscape(turn.facts[k]) << "\"";
             }
-            out << "], \"affection\": " << turn.affection << "}";
+            out << "], \"affection\": " << turn.affection
+                << ", \"trust\": " << turn.trust
+                << ", \"relationDebt\": " << turn.relationDebt
+                << ", \"grudge\": " << turn.grudge << "}";
         }
         out << "]}";
         if (i + 1 < results.size()) {

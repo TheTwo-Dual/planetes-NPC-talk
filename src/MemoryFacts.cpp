@@ -86,6 +86,11 @@ bool endsWith(const std::string& text, const std::string& suffix) {
            text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+bool singleValuedPredicate(const std::string& predicate) {
+    return predicate == "identity" || predicate == "debt" ||
+           predicate == "impression";
+}
+
 std::string formatDouble(double value) {
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
@@ -213,11 +218,27 @@ bool MemoryFacts::addOrUpdate(const Fact& input) {
         fact.importance = 1.0;
     }
     const std::string key = keyOf(fact);
+    if (singleValuedPredicate(fact.predicate) && fact.source != "rumor") {
+        for (std::size_t i = 0; i < facts_.size(); ++i) {
+            Fact& existing = facts_[i];
+            if (existing.subject != fact.subject ||
+                existing.predicate != fact.predicate ||
+                keyOf(existing) == key || existing.status != "active" ||
+                existing.source == "rumor") {
+                continue;
+            }
+            // Keep the old version on disk; active retrieval only sees the new one.
+            existing.status = "superseded";
+        }
+    }
     for (std::size_t i = 0; i < facts_.size(); ++i) {
         if (keyOf(facts_[i]) != key) {
             continue;
         }
         Fact& existing = facts_[i];
+        if (existing.source != "rumor" && fact.source == "rumor") {
+            return flush();
+        }
         existing.text = fact.text;
         existing.source = fact.source;
         existing.status = fact.status;

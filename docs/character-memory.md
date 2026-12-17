@@ -2,7 +2,7 @@
 
 这份文档说明《Planetes》NPC 的“角色记忆”怎么实现。角色记忆指 NPC 自己的人生记忆：他经历过什么、认识谁、欠了谁、答应过什么、把什么东西放在了哪里。它不是玩家互动日志，也不是聊天窗口的替代品。
 
-Phase 1 已实现。Phase 2 和 Phase 3 是后续计划，接口会尽量保持兼容。
+Phase 1 和 Phase 2 已实现。Phase 3 是后续计划，接口会尽量保持兼容。
 
 ## 1. 设计目标
 
@@ -20,7 +20,7 @@ Phase 1 已实现。Phase 2 和 Phase 3 是后续计划，接口会尽量保持�
 | 人生记忆 | 角色设定里的关键经历，例如“父亲死在北矿” | 永久，随 persona 加载 | Phase 1 已接入 Prompt |
 | 事实记忆 | 债务、承诺、物品、身份、任务、已知消息 | 长期，可更新状态 | Phase 1 已实现 |
 | 事件记忆 | 对话、任务、模拟事件、旁听 | 长期，hot/warm/cold 检索 | 已有 `MemoryBank` 事件层 |
-| 关系记忆 | 信任、债务、恩怨、对玩家的印象 | 长期，随互动变化 | Phase 2 |
+| 关系记忆 | 信任、债务、恩怨、对玩家的印象 | 长期，随互动变化 | Phase 2 已实现 |
 
 `MemoryBank` 仍然是事件记忆和检索层。`MemoryFacts` 是新增的结构化事实层。两者分开，避免把“事实”和“叙事文本”混成一锅。
 
@@ -144,46 +144,111 @@ expect_fact_status=stored_item:碎星剑:active
 
 ## 4. Phase 2：关系与矛盾
 
-Phase 2 在事实层上增加“人和人之间的账”。
+Phase 2 在事实层旁边增加“人和人之间的账”。它不替代好感度：好感度是玩家可见的粗粒度数值，`RelationshipBook` 是 NPC 内部的细账。
 
-### 4.1 关系状态
+### 4.1 关系账本
 
-新增关系事实或独立结构：
+`include/RelationshipBook.h`：
 
-```text
-subject=npc, predicate=trust, object=player, value=+3
-subject=npc, predicate=debt,  object=player, value=三枚银币
-subject=npc, predicate=grudge, object=商人, value=假银币
+```cpp
+struct Relation {
+    std::string target;  // player / npc:<role>
+    int trust = 0;       // -100..100
+    int debt = 0;        // 人情债，不是银币债务
+    int grudge = 0;      // 0..100
+    int lastTurn = 0;
+    std::string note;    // 最近一次变化的短句
+};
 ```
 
-规则：
+- 每个角色一个文件：`relationship_<role>.txt`，一行一个对象，字段用 `|` 分隔。
+- `MemoryBank` 负责 `load` / `flush` / `switchRole` / `clear`。
+- 银币债务仍然放在 `MemoryFacts` 的 `debt` 事实里；关系账本的 `debt` 表示“人情债”，两者不要混用。
 
-- 信任、债务、恩怨分别累计，不混成一个“好感度”。
-- 好感度仍然是玩家可见的粗粒度数值；关系事实是 NPC 内部的细账。
-- 关系变化要有来源。玩家还钱、食言、帮助、欺骗分别写不同事件。
+规则更新（`RelationshipBook::applyTurn`）：
 
-### 4.2 矛盾与版本
+| 玩家说法 | 变化 |
+| --- | --- |
+| 谢谢 / 多谢 / 救了我 / 帮了我 / 守信 | 信任 +1 |
+| 骗 / 撒谎 / 偷 / 威胁 / 食言 / 不还 | 信任 -2，恩怨 +1 |
+| 对不起 / 抱歉 / 我错了 | 恩怨 -1 |
+| 算我欠你 / 欠你一次 / 欠你个人情 | 人情债 +1 |
+| 还你 / 还债 / 还钱 / 还清 | 人情债 -1 |
+| 答应 / 我会 / 下次 / 以后 | 信任 +1 |
 
-- 同一个 `subject|predicate` 出现新 `object` 时，旧事实不删除，状态改为 `superseded`。
-- Prompt 只注入 active 事实；被取代的旧事实保留在文件里，供审计和“NPC 记错/改口”剧情使用。
-- 明确否定（“我没有欠你钱”）不覆盖已有债务，只记录一次 `denied` 事件，避免玩家一句话清账。
-- 事实冲突时保留旧版本，并在 Prompt 里用“你记得……但后来……”的方式表达不确定。
+数值会夹在合法区间内。规则是保守的关键词匹配，宁可少记，也不把普通寒暄记成关系变化。
 
-### 4.3 流言与事实分开
+### 4.2 当前回合就能看到关系变化
 
-- `source=rumor` 的事实永远不升级为 `witnessed`，除非 NPC 亲眼见到。
-- 流言传播时保留原始来源和传播链，避免 NPC 把“听说”说成“亲眼看见”。
-- Prompt 的“不确定”区与“你记得”区分开。
-
-### 4.4 对玩家的印象总结
-
-定期（例如每 10 回合或离开场景时）把玩家互动总结成 1–3 条 `impression` 事实：
+`ResponseGenerator` 在 Prompt 拼装前调用 `MemoryBank::observePlayerTurn`：
 
 ```text
-predicate=impression, object=player, text=这个旅人说话客气，但总带着一把来路不明的剑。
+玩家输入 -> 关系账本更新 -> Prompt 拼装 -> 模型生成 -> 事实/事件写回
 ```
 
-总结可以由规则模板完成，也可以在模型可用时用 LLM 摘要；没有模型时退回模板。
+这样玩家说“谢谢你救了我”，这一轮回复就已经能看到“信任 +1”，而不是等下一轮。`MemoryBank` 用 `lastObservedTurn_` 防止重试时重复加关系。
+
+Prompt 注入示例：
+
+```text
+【你对玩家的关系】信任+1；最近：谢谢你救了我。
+```
+
+关系块和事实块共用 `budget.memory`，关系块先占一小块。
+
+### 4.3 矛盾与旧版本
+
+`MemoryFacts::addOrUpdate` 对单值谓词做冲突处理：
+
+- 单值谓词：`identity`、`debt`、`impression`。
+- 同一个 `subject|predicate` 出现新 `object` 时，旧的 active 事实改为 `superseded`。
+- 旧事实不删除，仍保留在文件里，供审计或“NPC 改口/记错”剧情使用。
+- 只有 active 事实进入正常检索和 Prompt。
+
+流言与事实分开：
+
+- `source=rumor` 的新事实不会取代 `witnessed` 的旧事实。
+- 同一个 key 上，传闻不能覆盖亲眼所见。
+- 传闻仍然进入 `【不确定】` 区，不会升级成肯定事实。
+
+### 4.4 对玩家的印象
+
+每 10 回合，`MemoryBank::writeImpression` 生成一条 `impression` 事实：
+
+```text
+subject=npc
+predicate=impression
+object=player
+text=这个旅人让我觉得可以信任，还欠着我人情。
+source=inferred
+```
+
+印象由关系账本和当前 active 债务事实生成，不调用模型。`impression` 是单值谓词，新印象会取代旧印象，但旧版本保留为 `superseded`。
+
+### 4.5 eval 断言
+
+`.scn` 新增：
+
+```ini
+expect_trust=-1
+expect_relation_debt=1
+expect_grudge=0
+```
+
+- 断言检查的是本轮结束后的关系值。
+- 关系更新发生在 Prompt 拼装前，所以也可以同时用 `expect_prompt_contains=【你对玩家的关系】` 检查注入。
+- 场景示例：`testdata/scenarios/relationship.scn`。
+
+### 4.6 代码位置
+
+| 文件 | 作用 |
+| --- | --- |
+| `include/RelationshipBook.h` / `src/RelationshipBook.cpp` | 关系结构、持久化、规则更新、Prompt 格式化 |
+| `src/MemoryBank.cpp` | `observePlayerTurn`、关系转发、定期印象 |
+| `src/ResponseGenerator.cpp` | Prompt 前更新关系 |
+| `src/PromptBuilder.cpp` | 关系块注入与预算 |
+| `src/ScenarioEval.cpp` | `expect_trust` / `expect_relation_debt` / `expect_grudge` |
+| `tests/stage30_relationship_test.cpp` | 关系、冲突、传闻、印象测试 |
 
 ## 5. Phase 3：NPC 对 NPC 与模拟事件
 
@@ -236,6 +301,7 @@ ctest --test-dir build_linux --output-on-failure
 ```bash
 ./build_linux/scenario_eval --scenario testdata/scenarios/memory_facts.scn --mock
 ./build_linux/scenario_eval --scenario testdata/scenarios/life_memory.scn --mock
+./build_linux/scenario_eval --scenario testdata/scenarios/relationship.scn --mock
 ```
 
 Phase 1 的验收标准：
@@ -245,3 +311,12 @@ Phase 1 的验收标准：
 - “听说……”进入“不确定”区，不被当成亲眼所见。
 - 事实状态可以从 `active` 改为 `done`，且不再进入 active 检索。
 - 没有模型时，Mock 场景和 CTest 全绿。
+
+Phase 2 的验收标准：
+
+- 玩家说“谢谢你救了我”，本轮 Prompt 出现“信任+1”。
+- 玩家说“你骗了我”，信任下降、恩怨上升。
+- “对不起”能降低恩怨，但不会自动恢复信任。
+- 单值事实出现新版本时，旧版本状态为 `superseded`，不再进入 active 检索。
+- 传闻不能覆盖亲眼所见。
+- 每 10 回合生成一条 `impression` 事实。

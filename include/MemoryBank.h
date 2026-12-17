@@ -2,6 +2,7 @@
 #define EDAI_MEMORY_BANK_H
 
 #include "MemoryFacts.h"
+#include "RelationshipBook.h"
 #include "Tokenizer.h"
 
 #include <cstdint>
@@ -110,6 +111,11 @@ public:
                          const std::string& gameTime,
                          const std::string& location);
 
+    RelationshipBook::Relation relation(const std::string& target) const;
+    std::string formatRelations(const std::string& target,
+                                int tokenBudget = 120) const;
+    bool observePlayerTurn(const std::string& userInput);
+
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchCold(const std::string& query, int topK = 1) const;
@@ -187,6 +193,7 @@ private:
     std::string directory_;
     std::string filePath_;
     MemoryFacts facts_;
+    RelationshipBook relationships_;
     std::string currentSpeaker_;
     std::string currentAppearance_;
     Tokenizer tokenizer_;
@@ -197,6 +204,7 @@ private:
     std::vector<LayerRecord> warm_;
     std::vector<LayerRecord> cold_;
     int currentTurn_;
+    int lastObservedTurn_;
     std::uint64_t revision_;
     bool enableLlmSummary_;
     std::function<std::string(const std::string&)> warmSummarizer_;
@@ -205,6 +213,7 @@ private:
     void indexRecord(const std::string& text);
     void rebuildIndex();
     bool rewriteFile() const;
+    bool writeImpression(int turn);
     bool openAppendStream();
     void closeAppendStream() const;
     bool persistNewRecord(const std::string& text, double weight,

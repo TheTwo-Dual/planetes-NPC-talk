@@ -296,6 +296,10 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         }
     }
 
+    if (memoryBank_ != nullptr) {
+        memoryBank_->observePlayerTurn(userInput);
+    }
+
     // ---- Step 7/10 Prompt 拼装（PromptBuilder）---------------------------
     emitPipelineStep(PipelineStep::PromptAssembly);
     result.prompt = promptBuilder_.buildChatMl(

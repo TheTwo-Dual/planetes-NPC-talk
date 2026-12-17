@@ -62,8 +62,11 @@ MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
     : role_(sanitizeRole(role)),
       directory_(directory.empty() ? std::string(".") : directory),
       facts_(sanitizeRole(role), directory.empty() ? std::string(".") : directory),
+      relationships_(sanitizeRole(role),
+                     directory.empty() ? std::string(".") : directory),
       currentSpeaker_("player"),
       currentTurn_(0),
+      lastObservedTurn_(0),
       revision_(0),
       enableLlmSummary_(false) {
     if (role_.empty()) {
@@ -85,7 +88,9 @@ bool MemoryBank::load() {
     warm_.clear();
     cold_.clear();
     facts_.load();
+    relationships_.load();
     currentTurn_ = 0;
+    lastObservedTurn_ = 0;
     ++revision_;
     std::ifstream in(filePath_.c_str());
     if (in.is_open()) {
@@ -124,7 +129,7 @@ bool MemoryBank::load() {
     }
     currentTurn_ = std::max(maxTurn, static_cast<int>(records_.size()));
     return !records_.empty() || loadedHot || loadedWarm || loadedCold ||
-           facts_.size() > 0;
+           facts_.size() > 0 || relationships_.size() > 0;
 }
 
 bool MemoryBank::flush() {
@@ -141,6 +146,9 @@ bool MemoryBank::flush() {
     if (!facts_.flush()) {
         ok = false;
     }
+    if (!relationships_.flush()) {
+        ok = false;
+    }
     return ok;
 }
 
@@ -154,6 +162,7 @@ bool MemoryBank::switchRole(const std::string& role) {
     role_ = cleaned;
     filePath_ = joinPath(directory_, roleFileName(role_));
     facts_.switchRole(role_, directory_);
+    relationships_.switchRole(role_, directory_);
     load();
     return true;
 }
@@ -268,19 +277,81 @@ bool MemoryBank::recordTurnFacts(const std::string& userInput,
                                  const std::string& assistantReply,
                                  const std::string& gameTime,
                                  const std::string& location) {
+    const int turn = std::max(1, currentTurn_);
+    bool changed = false;
     std::vector<MemoryFacts::Fact> extracted;
-    if (!MemoryFacts::extractFromTurn(userInput, assistantReply, gameTime, location,
-                                      std::max(1, currentTurn_), &extracted)) {
-        return false;
+    if (MemoryFacts::extractFromTurn(userInput, assistantReply, gameTime, location,
+                                     turn, &extracted)) {
+        for (std::size_t i = 0; i < extracted.size(); ++i) {
+            changed = facts_.addOrUpdate(extracted[i]) || changed;
+        }
     }
-    bool any = false;
-    for (std::size_t i = 0; i < extracted.size(); ++i) {
-        any = facts_.addOrUpdate(extracted[i]) || any;
+    if (turn % 10 == 0) {
+        changed = writeImpression(turn) || changed;
     }
-    if (any) {
+    if (changed) {
         ++revision_;
     }
-    return any;
+    return changed;
+}
+
+RelationshipBook::Relation MemoryBank::relation(const std::string& target) const {
+    return relationships_.get(target);
+}
+
+std::string MemoryBank::formatRelations(const std::string& target,
+                                        int tokenBudget) const {
+    return relationships_.formatForPrompt(target, tokenBudget);
+}
+
+bool MemoryBank::observePlayerTurn(const std::string& userInput) {
+    const int turn = std::max(1, currentTurn_ + 1);
+    if (turn <= lastObservedTurn_) {
+        return false;
+    }
+    lastObservedTurn_ = turn;
+    const bool changed = relationships_.applyTurn(userInput, std::string(), turn);
+    if (changed) {
+        ++revision_;
+    }
+    return changed;
+}
+
+bool MemoryBank::writeImpression(int turn) {
+    const RelationshipBook::Relation relation = relationships_.get("player");
+    std::string text = "这个旅人";
+    if (relation.trust > 0) {
+        text += "让我觉得可以信任";
+    } else if (relation.trust < 0) {
+        text += "让我觉得不太可信";
+    } else {
+        text += "我还看不透";
+    }
+    if (relation.debt > 0) {
+        text += "，还欠着我人情";
+    }
+    if (relation.grudge > 0) {
+        text += "，我们之间有过节";
+    }
+    const std::vector<MemoryFacts::Fact> active = facts_.search("", 16, true);
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        if (active[i].predicate == "debt") {
+            text += "，而且还有债务未清";
+            break;
+        }
+    }
+    text += "。";
+
+    MemoryFacts::Fact impression;
+    impression.subject = "npc";
+    impression.predicate = "impression";
+    impression.object = "player";
+    impression.text = text;
+    impression.source = "inferred";
+    impression.confidence = 0.7;
+    impression.importance = 0.6;
+    impression.turn = turn;
+    return facts_.addOrUpdate(impression);
 }
 
 std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int topK) const {
@@ -752,7 +823,9 @@ void MemoryBank::clear() {
     warm_.clear();
     cold_.clear();
     facts_.clear();
+    relationships_.clear();
     currentTurn_ = 0;
+    lastObservedTurn_ = 0;
     ++revision_;
     std::ofstream out(filePath_.c_str(), std::ios::trunc);
     std::ofstream hotOut(layerFilePath("hot").c_str(), std::ios::trunc);

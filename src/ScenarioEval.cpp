@@ -298,7 +298,8 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                    key == "expect_action_tool" || key == "expect_action_item" ||
                    key == "expect_quest_tool" || key == "expect_quest_name" ||
                    key == "expect_memory_tool" || key == "expect_tool_query" ||
-                   key == "expect_affection") {
+                   key == "expect_affection" || key == "expect_trust" ||
+                   key == "expect_relation_debt" || key == "expect_grudge") {
             if (scenario->turns.empty()) {
                 if (error != nullptr) {
                     *error = "line " + std::to_string(lineNo) + ": " + key +
@@ -367,6 +368,30 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 turn.expectMemoryTool = expected ? 1 : 0;
             } else if (key == "expect_tool_query") {
                 turn.expectToolQuery = value;
+            } else if (key == "expect_trust") {
+                if (!parseInt(value, &turn.expectTrust)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_trust must be an integer";
+                    }
+                    return false;
+                }
+            } else if (key == "expect_relation_debt") {
+                if (!parseInt(value, &turn.expectRelationDebt)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_relation_debt must be an integer";
+                    }
+                    return false;
+                }
+            } else if (key == "expect_grudge") {
+                if (!parseInt(value, &turn.expectGrudge)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_grudge must be an integer";
+                    }
+                    return false;
+                }
             } else {
                 if (!parseInt(value, &turn.expectAffection)) {
                     if (error != nullptr) {
@@ -550,6 +575,17 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
             checkInt(&result, turnNo, "affection", turn.expectAffection,
                      persona.affection());
         }
+        const RelationshipBook::Relation relation = memory.relation("player");
+        if (turn.expectTrust != -999) {
+            checkInt(&result, turnNo, "trust", turn.expectTrust, relation.trust);
+        }
+        if (turn.expectRelationDebt != -999) {
+            checkInt(&result, turnNo, "relation_debt", turn.expectRelationDebt,
+                     relation.debt);
+        }
+        if (turn.expectGrudge != -999) {
+            checkInt(&result, turnNo, "grudge", turn.expectGrudge, relation.grudge);
+        }
 
         ScenarioTurnResult turnResult;
         turnResult.turn = turnNo;
@@ -571,6 +607,9 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
                                        allFacts[j].status);
         }
         turnResult.affection = persona.affection();
+        turnResult.trust = relation.trust;
+        turnResult.relationDebt = relation.debt;
+        turnResult.grudge = relation.grudge;
         result.turnResults.push_back(turnResult);
 
         if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {

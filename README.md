@@ -11,12 +11,13 @@ C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引�
 - 分层知识库、世界书、短期窗口记忆、长期记忆库（hot/warm/cold）、LLM 摘要。
 - 长期记忆以结构化事件写入：`eventType`、`location`、`gameTime`、`importance` 与说话人/外观一起保存；hot/warm/cold 是检索视图。
 - 角色事实记忆：身份、债务、承诺、物品、任务和传闻独立存储，带来源与状态；Prompt 只注入最相关的 3–5 条。
+- 关系账本：对每个对象分别记录信任、人情债、恩怨；关系在 Prompt 拼装前更新，玩家能立刻感到态度变化。
 - 人生记忆：persona 的 `life_memory` 字段按当前话题注入，不依赖玩家互动记录。
 - 长期记忆跨层统一排序：hot/warm/cold 同时检索，IDF 降低常见词干扰；重要事件保留更久，冷记忆在近期只有弱命中时以低置信度回退。
 - 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
 - **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
 - 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
-- 45 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
+- 46 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
 - 角色记忆设计见 [docs/character-memory.md](docs/character-memory.md)。
 
 ## 构建
@@ -184,6 +185,9 @@ expect_prompt_contains=打造碎星剑
 | `expect_memory_tool=true/false` | 是否触发 `search_memory` |
 | `expect_tool_query=欠 银币` | 记忆检索词 |
 | `expect_affection=60` | 本轮结束后的好感度 |
+| `expect_trust=-1` | 本轮结束后的信任值 |
+| `expect_relation_debt=1` | 本轮结束后的人情债 |
+| `expect_grudge=0` | 本轮结束后的恩怨值 |
 
 好感度场景示例：
 
@@ -202,7 +206,8 @@ expect_prompt_contains=当前好感度：60
 
 已带示例场景：`forge_promise`、`persona_boundary`、`mock_memory_recall`、
 `malformed_json`、`quest_chain`、`item_grant`、`memory_tool`、
-`affection_gift`、`low_affection`，以及第一批世界观场景：
+`affection_gift`、`low_affection`、`memory_facts`、`life_memory`、
+`relationship`，以及第一批世界观场景：
 `lore_sun_farmer`、`lore_gods_mayor`、`lore_stranger_smith`、
 `lore_stone_mayor`、`lore_ruins_farmer`、`lore_races_smith`、
 `lore_magic_mayor`、`lore_tax_farmer`、`lore_memory_ruins_mayor`、
@@ -280,6 +285,8 @@ expect_prompt_contains=当前好感度：60
 - 人设运行时状态：`data/saves/<role>.state`，保存好感度、状态、对话意愿、情绪。
 - 长期记忆：`memory_bank_<role>.txt` / `.hot.txt` / `.warm.txt` / `.cold.txt`。
   layer 文件为 v2 格式，旧 4 字段格式仍可读取。
+- 角色事实：`memory_facts_<role>.txt`。
+- 关系账本：`relationship_<role>.txt`。
 - 回复缓存：`cache.dat`。
 - 玩家画像：`data/user_profile.txt`。
 

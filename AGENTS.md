@@ -85,7 +85,14 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   hot/warm/cold events. Facts are keyed by `subject|predicate|object`, carry
   `source` (`witnessed`/`heard`/`rumor`/`inferred`), `status`
   (`active`/`done`/`declined`/`superseded`) and `confidence`. `MemoryBank`
-  forwards `load`/`flush`/`switchRole`/`clear` to it.
+  forwards `load`/`flush`/`switchRole`/`clear` to it. Single-valued predicates
+  (`identity`/`debt`/`impression`) supersede older active objects instead of
+  leaving contradictory active facts; rumors never supersede witnessed facts.
+- `RelationshipBook` is the per-target trust/debt/grudge ledger
+  (`relationship_<role>.txt`). `ResponseGenerator` calls
+  `MemoryBank::observePlayerTurn` before prompt assembly, so the current reply
+  already sees the relationship change; `recordTurnFacts` handles facts and the
+  periodic `impression` fact, not a second relationship update.
 - `ResponseGenerator::emitMemoryWriteback` calls `appendEvent` and then
   `MemoryBank::recordTurnFacts`, so rule extraction runs on every successful
   reply. `AddItem` and `StartQuest` also write facts directly.
@@ -129,9 +136,14 @@ eval (JSON validity, memory recall, persona presence, malformed JSON fallback).
 item, stored item, rumor, negation), fact persistence/status, prompt formatting,
 and `MemoryBank::recordTurnFacts`.
 
+`stage30_relationship_test` covers trust/debt/grudge deltas, relationship
+persistence and prompt formatting, pre-prompt observation, fact supersession,
+rumor separation, and periodic `impression` facts.
+
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,
 quest chains, item grants, memory-tool search, affection changes, fact
-assertions (`expect_fact`/`expect_no_fact`/`expect_fact_status`) and
-`life_memory` injection. Add a scenario when a new multi-turn behavior matters;
+assertions (`expect_fact`/`expect_no_fact`/`expect_fact_status`),
+relationship assertions (`expect_trust`/`expect_relation_debt`/`expect_grudge`)
+and `life_memory` injection. Add a scenario when a new multi-turn behavior matters;
 keep deterministic `mock_reply` values in the file so CI does not need a model.

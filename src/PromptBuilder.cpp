@@ -394,9 +394,11 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     }
 
     std::string factBlock;
+    std::string relationBlock;
     if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
         const int factBudget = std::min(180, std::max(60, budget.memory / 2));
         factBlock = memoryBank_->formatFacts(userInput, 4, factBudget);
+        relationBlock = memoryBank_->formatRelations("player", 120);
     }
 
     std::string lifeBlock = formatLifeMemories(persona, userInput, 3, 160);
@@ -406,7 +408,8 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         if (!recalledMemories.empty() && recalledMemories != "search_memory") {
             // 工具命中结果：直接注入第二轮回忆，避免重复检索。
             memoryBlock = recalledMemories;
-            lastMemoryTokens_ = MemoryBank::estimateTokens(memoryBlock);
+            lastMemoryTokens_ = MemoryBank::estimateTokens(memoryBlock) +
+                                estimateTokens(relationBlock);
         } else {
             const bool includeCold = !recalledMemories.empty();
             const std::string appearance = partner_.appearanceID.empty()
@@ -417,15 +420,19 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             // impression on small contexts, without exceeding the old 0.3*nCtx cap.
             const int memoryFloor = std::min(150, config_.nCtx * 3 / 10);
             const int factTokens = estimateTokens(factBlock);
-            injectionBudget.tokens = std::max(1, budget.memory - factTokens);
+            const int relationTokens = estimateTokens(relationBlock);
+            injectionBudget.tokens =
+                std::max(1, budget.memory - factTokens - relationTokens);
             if (injectionBudget.tokens < memoryFloor) {
-                injectionBudget.tokens = std::max(1, memoryFloor - factTokens);
+                injectionBudget.tokens =
+                    std::max(1, memoryFloor - factTokens - relationTokens);
             }
             injectionBudget.includeCold = includeCold;
             injectionBudget.appearanceID = appearance;
             const MemoryBank::PromptInjection injection =
                 memoryBank_->buildPromptInjection(userInput, injectionBudget);
-            lastMemoryTokens_ = injection.tokens + estimateTokens(factBlock);
+            lastMemoryTokens_ = injection.tokens + estimateTokens(factBlock) +
+                                relationTokens;
             memoryBlock = injection.text;
         }
     } else if (flags_.enableMemoryBank && !recalledMemories.empty()) {
@@ -467,6 +474,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         }
     };
     trimAndCount(&lifeBlock, std::max(40, budget.persona / 2), TrimPolicy::Truncate);
+    trimAndCount(&relationBlock, std::max(40, budget.memory / 4), TrimPolicy::Truncate);
     trimAndCount(&factBlock, std::max(40, budget.memory / 2), TrimPolicy::Truncate);
     trimAndCount(&windowBlock, budget.window, TrimPolicy::DropEntries);
     trimAndCount(&loreBlock, budget.lorebook, TrimPolicy::DropEntries);
@@ -512,6 +520,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         }
         if (!loreBlock.empty()) {
             oss << loreBlock << "\n";
+        }
+        if (!relationBlock.empty()) {
+            oss << relationBlock << "\n";
         }
         if (!factBlock.empty()) {
             oss << factBlock << "\n";

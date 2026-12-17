@@ -11,6 +11,8 @@
 # Runtime save files
 /cache.dat
 /memory_bank_*.txt
+/memory_facts_*.txt
+/relationship_*.txt
 /data/saves/
 /data/user_profile.txt
 
@@ -18,9 +20,11 @@
 /testdata/stage26/
 /testdata/stage28/
 /testdata/stage29/
+/testdata/stage30/
 /testdata/scenario_eval/
 /testdata/stage4_cache.dat
 /testdata/memory_facts_*.txt
+/testdata/relationship_*.txt
 
 # Original archive / scratch docs kept locally only
 /attic/
