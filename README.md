@@ -265,6 +265,8 @@ expect_prompt_contains=当前好感度：60
 
 真实模型模式下 `mock_reply` 会被忽略，检查项仍然生效，适合看人设、记忆和语气是否稳定。
 
+微调流程、显存建议和 LoRA 合并见 `training/README.md`。
+
 ## 数据与存档
 
 - 人设静态配置：`data/personas/*.txt`，对话不会改写这些文件。
@@ -286,6 +288,7 @@ data/               人设、知识库、世界书
 platform/           Linux / Windows 控制台适配
 third_party/        可选的 llama.cpp
 legacy/             早期原型说明，不参与默认构建
+training/           QLoRA 训练、LoRA 合并、GGUF 转换说明
 ```
 
 ## 已知边界

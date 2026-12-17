@@ -48,6 +48,16 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   turns are skipped. `scenario_eval_test` runs every checked-in scenario in Mock
   mode.
 
+## Training
+
+- `training/train_qlora.py` consumes the JSONL from `scenario_eval --sft-jsonl`.
+  Start with `--kind dialogue`; `kind=intent` rows are for tool routing.
+- It masks prompt tokens with `-100`, appends `<|im_end|>` to completions, and
+  splits validation by scenario to reduce leakage.
+- `training/merge_lora.py` merges the adapter for `convert_hf_to_gguf.py`.
+- The default sandbox has no GPU (4 CPU cores, 15 GB RAM). Do not attempt real
+  training here; use a GPU host or run the scripts there.
+
 ## Invariants
 
 - JSON mode is the default (`FeatureFlags::enableJsonOutput = true`). The old

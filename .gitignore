@@ -38,3 +38,8 @@
 .idea/
 *.swp
 .DS_Store
+
+# Python training
+training/out/
+training/__pycache__/
+*.pyc
