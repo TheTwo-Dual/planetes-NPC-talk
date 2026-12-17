@@ -9,16 +9,26 @@
 
 struct ScenarioTurn {
     std::string user;
-    std::string mockReply;
+    std::string intentReply;
+    std::vector<std::string> mockReplies;
     bool expectJson = true;
     std::vector<std::string> expectContains;
     std::vector<std::string> expectNotContains;
     std::vector<std::string> expectPromptContains;
+    int expectActionTool = -1;
+    std::string expectActionItem;
+    int expectQuestTool = -1;
+    std::string expectQuestName;
+    int expectMemoryTool = -1;
+    std::string expectToolQuery;
+    int expectAffection = -1;
 };
 
 struct Scenario {
     std::string name;
     std::string personaPath;
+    bool enableTools = false;
+    int affection = -1;
     std::vector<std::pair<std::string, std::string>> seedMemory;
     std::vector<ScenarioTurn> turns;
 };

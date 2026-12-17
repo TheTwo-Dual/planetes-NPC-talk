@@ -8,6 +8,7 @@
 #include "ResponseGenerator.h"
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -80,6 +81,40 @@ void checkNotContains(ScenarioResult* result, int turn, const std::string& check
                                       shorten(haystack) + "\"");
 }
 
+void checkBool(ScenarioResult* result, int turn, const std::string& check,
+               bool expected, bool actual) {
+    ++result->checks;
+    if (expected == actual) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check,
+               std::string("expected ") + (expected ? "true" : "false") + ", got " +
+                   (actual ? "true" : "false"));
+}
+
+void checkString(ScenarioResult* result, int turn, const std::string& check,
+                 const std::string& expected, const std::string& actual) {
+    ++result->checks;
+    if (expected == actual) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check,
+               "expected "" + expected + "", got "" + shorten(actual) + """);
+}
+
+void checkInt(ScenarioResult* result, int turn, const std::string& check,
+              int expected, int actual) {
+    ++result->checks;
+    if (expected == actual) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check, "expected " + std::to_string(expected) +
+                                      ", got " + std::to_string(actual));
+}
+
 bool parseBool(const std::string& value, bool* out) {
     if (value == "true" || value == "1" || value == "yes") {
         *out = true;
@@ -90,6 +125,23 @@ bool parseBool(const std::string& value, bool* out) {
         return true;
     }
     return false;
+}
+
+bool parseInt(const std::string& value, int* out) {
+    if (value.empty()) {
+        return false;
+    }
+    try {
+        std::size_t used = 0;
+        const int parsed = std::stoi(value, &used);
+        if (used != value.size()) {
+            return false;
+        }
+        *out = parsed;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 }  // namespace
@@ -131,6 +183,22 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
             scenario->name = value;
         } else if (key == "persona") {
             scenario->personaPath = resolvedPath(base, value);
+        } else if (key == "tools") {
+            if (!parseBool(value, &scenario->enableTools)) {
+                if (error != nullptr) {
+                    *error = "line " + std::to_string(lineNo) +
+                             ": tools must be true or false";
+                }
+                return false;
+            }
+        } else if (key == "affection") {
+            if (!parseInt(value, &scenario->affection)) {
+                if (error != nullptr) {
+                    *error = "line " + std::to_string(lineNo) +
+                             ": affection must be an integer";
+                }
+                return false;
+            }
         } else if (key == "memory") {
             std::string role;
             std::string text;
@@ -146,9 +214,13 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
             ScenarioTurn turn;
             turn.user = value;
             scenario->turns.push_back(turn);
-        } else if (key == "mock_reply" || key == "expect_json" ||
-                   key == "expect_contains" || key == "expect_not_contains" ||
-                   key == "expect_prompt_contains") {
+        } else if (key == "intent_reply" || key == "mock_reply" ||
+                   key == "expect_json" || key == "expect_contains" ||
+                   key == "expect_not_contains" || key == "expect_prompt_contains" ||
+                   key == "expect_action_tool" || key == "expect_action_item" ||
+                   key == "expect_quest_tool" || key == "expect_quest_name" ||
+                   key == "expect_memory_tool" || key == "expect_tool_query" ||
+                   key == "expect_affection") {
             if (scenario->turns.empty()) {
                 if (error != nullptr) {
                     *error = "line " + std::to_string(lineNo) + ": " + key +
@@ -157,8 +229,10 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 return false;
             }
             ScenarioTurn& turn = scenario->turns.back();
-            if (key == "mock_reply") {
-                turn.mockReply = value;
+            if (key == "intent_reply") {
+                turn.intentReply = value;
+            } else if (key == "mock_reply") {
+                turn.mockReplies.push_back(value);
             } else if (key == "expect_json") {
                 if (!parseBool(value, &turn.expectJson)) {
                     if (error != nullptr) {
@@ -171,8 +245,52 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 turn.expectContains.push_back(value);
             } else if (key == "expect_not_contains") {
                 turn.expectNotContains.push_back(value);
-            } else {
+            } else if (key == "expect_prompt_contains") {
                 turn.expectPromptContains.push_back(value);
+            } else if (key == "expect_action_tool") {
+                bool expected = false;
+                if (!parseBool(value, &expected)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_action_tool must be true or false";
+                    }
+                    return false;
+                }
+                turn.expectActionTool = expected ? 1 : 0;
+            } else if (key == "expect_action_item") {
+                turn.expectActionItem = value;
+            } else if (key == "expect_quest_tool") {
+                bool expected = false;
+                if (!parseBool(value, &expected)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_quest_tool must be true or false";
+                    }
+                    return false;
+                }
+                turn.expectQuestTool = expected ? 1 : 0;
+            } else if (key == "expect_quest_name") {
+                turn.expectQuestName = value;
+            } else if (key == "expect_memory_tool") {
+                bool expected = false;
+                if (!parseBool(value, &expected)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_memory_tool must be true or false";
+                    }
+                    return false;
+                }
+                turn.expectMemoryTool = expected ? 1 : 0;
+            } else if (key == "expect_tool_query") {
+                turn.expectToolQuery = value;
+            } else {
+                if (!parseInt(value, &turn.expectAffection)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_affection must be an integer";
+                    }
+                    return false;
+                }
             }
         } else {
             if (error != nullptr) {
@@ -218,9 +336,13 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         return result;
     }
 
+    if (scenario.affection >= 0) {
+        persona.setAffection(scenario.affection);
+    }
+
     FeatureFlags flags;
     flags.enableCache = false;
-    flags.enableFunctionCall = false;
+    flags.enableFunctionCall = scenario.enableTools;
     flags.enableJsonOutput = true;
     flags.enableEmote = true;
     PromptBuilder builder;
@@ -251,9 +373,16 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         const ScenarioTurn& turn = scenario.turns[i];
         const int turnNo = static_cast<int>(i) + 1;
         ++result.turns;
-        if (mock != nullptr && !turn.mockReply.empty()) {
-            mock->enqueueReply(turn.mockReply);
+        if (mock != nullptr && scenario.enableTools) {
+            mock->enqueueReply(turn.intentReply.empty() ? "NONE" : turn.intentReply);
         }
+        if (mock != nullptr) {
+            for (std::size_t j = 0; j < turn.mockReplies.size(); ++j) {
+                mock->enqueueReply(turn.mockReplies[j]);
+            }
+        }
+        persona.applyUserInput(turn.user);
+        memory.appendMemory("user", turn.user, "平静");
         const std::vector<KnowledgeBase::Hit> noHits;
         const ResponseGenerator::GenerateResult reply =
             generator.generateWithContext(turn.user, noHits);
@@ -278,6 +407,37 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         for (std::size_t j = 0; j < turn.expectPromptContains.size(); ++j) {
             checkContains(&result, turnNo, "prompt_contains", reply.prompt,
                           turn.expectPromptContains[j]);
+        }
+        if (turn.expectActionTool >= 0) {
+            checkBool(&result, turnNo, "action_tool", turn.expectActionTool != 0,
+                      reply.usedActionTool);
+        }
+        if (!turn.expectActionItem.empty()) {
+            checkString(&result, turnNo, "action_item", turn.expectActionItem,
+                        reply.actionItem);
+        }
+        if (turn.expectQuestTool >= 0) {
+            checkBool(&result, turnNo, "quest_tool", turn.expectQuestTool != 0,
+                      reply.usedQuestTool);
+        }
+        if (!turn.expectQuestName.empty()) {
+            checkString(&result, turnNo, "quest_name", turn.expectQuestName,
+                        reply.questName);
+        }
+        if (turn.expectMemoryTool >= 0) {
+            checkBool(&result, turnNo, "memory_tool", turn.expectMemoryTool != 0,
+                      reply.usedMemoryTool);
+        }
+        if (!turn.expectToolQuery.empty()) {
+            checkString(&result, turnNo, "tool_query", turn.expectToolQuery,
+                        reply.toolQuery);
+        }
+        if (turn.expectAffection >= 0) {
+            checkInt(&result, turnNo, "affection", turn.expectAffection,
+                     persona.affection());
+        }
+        if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {
+            persona.applyTalkTurn("平静");
         }
     }
     return result;

@@ -1,0 +1,13 @@
+name=记忆工具检索
+persona=smith.txt
+tools=true
+memory=user|我欠你三枚银币，下个月还。
+
+turn=你还记得我欠你什么吗？
+intent_reply={"action":"search_memory","query":"欠 银币"}
+mock_reply={"action":"点头","dialogue":"记得，你欠我三枚银币。","emotion":"平静"}
+expect_json=true
+expect_memory_tool=true
+expect_tool_query=欠 银币
+expect_contains=三枚银币
+expect_prompt_contains=我欠你三枚银币

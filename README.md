@@ -139,18 +139,74 @@ expect_prompt_contains=碎星剑
 - `persona` 相对于场景文件所在目录解析。
 - `memory=role|text` 预置长期记忆。
 - `turn=` 开始一轮玩家输入；后面的 `mock_reply` / `expect_*` 都属于这一轮。
-- `mock_reply` 只对 Mock 引擎生效；真实模型会忽略它。
-- 检查项：JSON 是否合法、可见文本包含/不包含、Prompt 是否注入指定记忆。
+- `mock_reply` 只对 Mock 引擎生效；真实模型会忽略它。可以重复写多行，
+  按顺序喂给引擎。
+- `tools=true` 打开意图工具。Mock 模式下每轮会先喂 `intent_reply`，没写就喂
+  `NONE`，再喂 `mock_reply`。
+- `affection=30` 在场景开始时设置 NPC 好感度。
+- 检查项：JSON 是否合法、可见文本包含/不包含、Prompt 是否注入指定内容、
+  工具是否触发、好感度是否等于预期。
+
+任务链场景示例：
+
+```text
+name=任务链一致性
+persona=smith.txt
+tools=true
+
+turn=帮我打一把碎星剑
+intent_reply={"action":"start_quest","quest":"打造碎星剑"}
+mock_reply={"action":"点头","dialogue":"交给我吧，三天后来取。","emotion":"平静"}
+expect_json=true
+expect_quest_tool=true
+expect_quest_name=打造碎星剑
+expect_contains=交给我吧
+
+turn=碎星剑打得怎么样了？
+mock_reply={"action":"擦汗","dialogue":"碎星剑还在炉里，明天能好。","emotion":"平静"}
+expect_json=true
+expect_quest_tool=false
+expect_contains=碎星剑
+expect_prompt_contains=打造碎星剑
+```
+
+工具/状态检查项：
+
+| 键 | 作用 |
+| --- | --- |
+| `expect_action_tool=true/false` | 是否触发 `add_item` |
+| `expect_action_item=铁剑` | 获得的物品名 |
+| `expect_quest_tool=true/false` | 是否触发 `start_quest` |
+| `expect_quest_name=打造碎星剑` | 任务名 |
+| `expect_memory_tool=true/false` | 是否触发 `search_memory` |
+| `expect_tool_query=欠 银币` | 记忆检索词 |
+| `expect_affection=60` | 本轮结束后的好感度 |
+
+好感度场景示例：
+
+```text
+name=礼物提升好感
+persona=smith.txt
+affection=50
+
+turn=这是礼物，请收下
+mock_reply={"action":"收下","dialogue":"谢谢你，我收下了。","emotion":"高兴"}
+expect_json=true
+expect_contains=收下
+expect_affection=60
+expect_prompt_contains=当前好感度：60
+```
+
+已带示例场景：`forge_promise`、`persona_boundary`、`mock_memory_recall`、
+`malformed_json`、`quest_chain`、`item_grant`、`memory_tool`、
+`affection_gift`、`low_affection`。
 
 运行全部示例场景：
 
 ```bash
 ./build_linux/scenario_eval --mock \
   --workdir /tmp/scenario_eval \
-  --scenario testdata/scenarios/forge_promise.scn \
-  --scenario testdata/scenarios/persona_boundary.scn \
-  --scenario testdata/scenarios/mock_memory_recall.scn \
-  --scenario testdata/scenarios/malformed_json.scn
+  --scenario-dir testdata/scenarios
 ```
 
 用真实模型跑同一批场景：
@@ -161,6 +217,8 @@ expect_prompt_contains=碎星剑
   --workdir /tmp/scenario_eval \
   --scenario testdata/scenarios/forge_promise.scn
 ```
+
+也可以把 `--scenario` 换成 `--scenario-dir testdata/scenarios` 跑整个目录。
 
 真实模型模式下 `mock_reply` 会被忽略，检查项仍然生效，适合看人设、记忆和语气是否稳定。
 

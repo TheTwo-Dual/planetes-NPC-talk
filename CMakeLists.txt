@@ -315,10 +315,7 @@ if(TARGET scenario_eval)
         COMMAND scenario_eval
             --mock
             --workdir ${CMAKE_BINARY_DIR}/testdata/scenario_eval
-            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/forge_promise.scn
-            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/persona_boundary.scn
-            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/mock_memory_recall.scn
-            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/malformed_json.scn
+            --scenario-dir ${CMAKE_SOURCE_DIR}/testdata/scenarios
     )
 endif()
 

@@ -1,0 +1,16 @@
+name=礼物提升好感
+persona=smith.txt
+affection=50
+
+turn=这是礼物，请收下
+mock_reply={"action":"收下","dialogue":"谢谢你，我收下了。","emotion":"高兴"}
+expect_json=true
+expect_contains=收下
+expect_affection=60
+expect_prompt_contains=当前好感度：60
+
+turn=下次再给你带点好酒
+mock_reply={"action":"笑","dialogue":"那我可记住了。","emotion":"高兴"}
+expect_json=true
+expect_affection=60
+expect_prompt_contains=当前好感度：60

@@ -1,0 +1,12 @@
+name=物品给予
+persona=smith.txt
+tools=true
+
+turn=这把铁剑给你
+intent_reply={"action":"add_item","item":"铁剑"}
+mock_reply={"action":"接过","dialogue":"好剑，我收下了。","emotion":"高兴"}
+expect_json=true
+expect_action_tool=true
+expect_action_item=铁剑
+expect_contains=收下了
+expect_prompt_contains=已给予物品：铁剑

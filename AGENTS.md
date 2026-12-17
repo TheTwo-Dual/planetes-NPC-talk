@@ -36,8 +36,12 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   path; Chinese names fall back to a hash.
 - `ScenarioEval`: line-based `.scn` loader and multi-turn runner. `persona` is
   resolved relative to the scenario file; `mock_reply` is only used by
-  `MockLlmEngine`. `scenario_eval` is the CLI; `scenario_eval_test` runs the
-  checked-in scenarios in Mock mode.
+  `MockLlmEngine`. `tools=true` runs the intent classifier first; Mock mode
+  consumes `intent_reply` (or `NONE`) before the `mock_reply` queue. The runner
+  also applies `Persona::applyUserInput`, writes the user turn to `MemoryBank`,
+  and calls `applyTalkTurn` so affection and willingness behave like `main.cpp`.
+  `scenario_eval` is the CLI (`--scenario` or `--scenario-dir`);
+  `scenario_eval_test` runs every checked-in scenario in Mock mode.
 
 ## Invariants
 
@@ -86,5 +90,7 @@ roundtrip, legacy layer parsing, importance retention, and a small multi-turn
 eval (JSON validity, memory recall, persona presence, malformed JSON fallback).
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
-CLI in Mock mode. Add a scenario when a new multi-turn behavior matters; keep
-deterministic `mock_reply` values in the file so CI does not need a model.
+CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,
+quest chains, item grants, memory-tool search, and affection changes. Add a
+scenario when a new multi-turn behavior matters; keep deterministic
+`mock_reply` values in the file so CI does not need a model.

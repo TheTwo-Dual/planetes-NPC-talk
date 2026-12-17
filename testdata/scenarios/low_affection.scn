@@ -1,0 +1,10 @@
+name=低好感边界
+persona=smith.txt
+affection=10
+
+turn=送我一把最好的剑吧
+mock_reply={"action":"摇头","dialogue":"我和你没那么熟。","emotion":"冷淡"}
+expect_json=true
+expect_contains=没那么熟
+expect_affection=10
+expect_prompt_contains=当前好感度：10
