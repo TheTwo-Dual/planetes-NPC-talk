@@ -741,9 +741,6 @@ std::string DebugCommands::cmdJson(const std::string& mode) {
     } else if (ctx_.promptBuilder != nullptr) {
         ctx_.promptBuilder->setFlags(*ctx_.flags);
     }
-    if (ctx_.mockEngine != nullptr) {
-        ctx_.mockEngine->setJsonMode(ctx_.flags->enableJsonOutput);
-    }
     return std::string("JSON 输出=") + (ctx_.flags->enableJsonOutput ? "on" : "off");
 }
 

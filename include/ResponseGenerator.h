@@ -138,7 +138,8 @@ private:
     FeatureFlags flags_;
 
     std::string runEngine(const std::string& prompt,
-                          ILlmEngine::TokenCallback onToken) const;
+                          ILlmEngine::TokenCallback onToken,
+                          bool jsonMode) const;
     std::string postProcess(const std::string& text) const;
     bool applyJsonReply(const std::string& raw, GenerateResult* result) const;
     std::string cacheKeyFor(const std::string& userInput,

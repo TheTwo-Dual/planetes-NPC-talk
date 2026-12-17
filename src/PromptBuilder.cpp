@@ -498,7 +498,21 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         if (!brevityBlock.empty()) {
             oss << brevityBlock << "\n";
         }
+        if (!jsonBlock.empty()) {
+            oss << "最后确认：只输出一个 JSON 对象，格式 "
+                   "{\"action\":\"...\",\"dialogue\":\"...\",\"emotion\":\"...\"}，"
+                   "不要输出其他内容。\n";
+        }
         oss << "<|im_end|>\n";
+        if (!jsonBlock.empty()) {
+            // A concrete assistant turn is much more reliable than instructions
+            // alone for small instruct models.
+            oss << "<|im_start|>user\n你好\n<|im_end|>\n"
+                << "<|im_start|>assistant\n"
+                << "{\"action\":\"挥手\",\"dialogue\":\"你好，孩子。\","
+                   "\"emotion\":\"平静\"}\n"
+                << "<|im_end|>\n";
+        }
         if (!history.empty()) {
             oss << history;
         }

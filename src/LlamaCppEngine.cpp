@@ -8,12 +8,27 @@
 #include "llama.h"
 #endif
 
+namespace {
+
+// Keeps small models on the JSON contract: they can still choose the content,
+// but the sampler rejects anything that is not this object shape.
+const char* kJsonReplyGrammar = R"GBNF(
+root ::= "{" ws "\"action\"" ws ":" ws string ws "," ws "\"dialogue\"" ws ":" ws string (ws "," ws "\"emotion\"" ws ":" ws string)? (ws "," ws "\"state\"" ws ":" ws object)? ws "}"
+string ::= "\"" ( [^"\\] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] ) )* "\""
+object ::= "{" ws (string ws ":" ws string (ws "," ws string ws ":" ws string)*)? ws "}"
+ws ::= [ \t\n\r]*
+)GBNF";
+
+}
+
 LlamaCppEngine::LlamaCppEngine(const LlmConfig& config)
     : config_(config),
       ready_(false),
       model_(nullptr),
       ctx_(nullptr),
-      sampler_(nullptr) {
+      sampler_(nullptr),
+      jsonSampler_(nullptr),
+      jsonMode_(false) {
     load();
 }
 
@@ -63,7 +78,8 @@ void LlamaCppEngine::load() {
 
     llama_model_params modelParams = llama_model_default_params();
     modelParams.n_gpu_layers = config_.nGpuLayers;
-    modelParams.use_mmap = config_.useMmap;
+    modelParams.load_mode =
+        config_.useMmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
 
     llama_model* model = llama_model_load_from_file(config_.modelPath.c_str(), modelParams);
     model_ = model;
@@ -88,15 +104,53 @@ void LlamaCppEngine::load() {
         return;
     }
 
-    llama_sampler_chain_params samplerParams = llama_sampler_chain_default_params();
-    llama_sampler* chain = llama_sampler_chain_init(samplerParams);
-    llama_sampler_chain_add(chain, llama_sampler_init_temp(config_.temperature));
-    llama_sampler_chain_add(chain, llama_sampler_init_top_p(config_.topP, 1));
-    llama_sampler_chain_add(chain, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-    sampler_ = chain;
-
     ready_ = true;
+    rebuildSampler();
     lastError_.clear();
+#endif
+}
+
+void LlamaCppEngine::setJsonMode(bool enabled) {
+    jsonMode_ = enabled;
+}
+
+void LlamaCppEngine::rebuildSampler() {
+#ifdef EDAI_ENABLE_LLAMA
+    if (sampler_ != nullptr) {
+        llama_sampler_free(static_cast<llama_sampler*>(sampler_));
+        sampler_ = nullptr;
+    }
+    if (jsonSampler_ != nullptr) {
+        llama_sampler_free(static_cast<llama_sampler*>(jsonSampler_));
+        jsonSampler_ = nullptr;
+    }
+    if (model_ == nullptr) {
+        return;
+    }
+
+    auto makeChain = [this](bool withGrammar) {
+        llama_sampler_chain_params samplerParams =
+            llama_sampler_chain_default_params();
+        llama_sampler* chain = llama_sampler_chain_init(samplerParams);
+        if (withGrammar) {
+            const llama_vocab* vocab =
+                llama_model_get_vocab(static_cast<llama_model*>(model_));
+            llama_sampler* grammar =
+                llama_sampler_init_grammar(vocab, kJsonReplyGrammar, "root");
+            if (grammar != nullptr) {
+                llama_sampler_chain_add(chain, grammar);
+            } else {
+                std::cerr << "[JSON] grammar 初始化失败，回退自由生成" << std::endl;
+            }
+        }
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(config_.temperature));
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(config_.topP, 1));
+        llama_sampler_chain_add(chain, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        return chain;
+    };
+
+    sampler_ = makeChain(false);
+    jsonSampler_ = makeChain(true);
 #endif
 }
 
@@ -105,6 +159,10 @@ void LlamaCppEngine::unload() {
     if (sampler_ != nullptr) {
         llama_sampler_free(static_cast<llama_sampler*>(sampler_));
         sampler_ = nullptr;
+    }
+    if (jsonSampler_ != nullptr) {
+        llama_sampler_free(static_cast<llama_sampler*>(jsonSampler_));
+        jsonSampler_ = nullptr;
     }
     if (ctx_ != nullptr) {
         llama_free(static_cast<llama_context*>(ctx_));
@@ -128,14 +186,18 @@ std::string LlamaCppEngine::generate(const std::string& prompt) {
     return output;
 }
 
-void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback callback) {
+void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback callback,
+                                    bool jsonMode) {
 #ifndef EDAI_ENABLE_LLAMA
     lastError_ = "llama.cpp 未编译进本构建（请用 -DEDAI_ENABLE_LLAMA=ON）";
     (void)prompt;
     (void)callback;
+    (void)jsonMode;
     return;
 #else
-    if (!ready_ || model_ == nullptr || ctx_ == nullptr || sampler_ == nullptr) {
+    void* selectedSampler = (jsonMode || jsonMode_) ? jsonSampler_ : sampler_;
+    if (!ready_ || model_ == nullptr || ctx_ == nullptr ||
+        selectedSampler == nullptr) {
         if (lastError_.empty()) {
             lastError_ = "LlamaCppEngine 未就绪";
         }
@@ -144,7 +206,7 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
 
     llama_model* model = static_cast<llama_model*>(model_);
     llama_context* context = static_cast<llama_context*>(ctx_);
-    llama_sampler* sampler = static_cast<llama_sampler*>(sampler_);
+    llama_sampler* sampler = static_cast<llama_sampler*>(selectedSampler);
     const llama_vocab* vocab = llama_model_get_vocab(model);
     if (vocab == nullptr) {
         lastError_ = "llama_model_get_vocab 失败";
@@ -185,8 +247,8 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         std::cerr << "[KV] prefix cache hit, 复用 " << prefix << " tokens" << std::endl;
     }
 
-    if (!llama_kv_self_seq_rm(context, 0, nReuse, -1)) {
-        lastError_ = "llama_kv_self_seq_rm 失败，无法清理 KV cache";
+    if (!llama_memory_seq_rm(llama_get_memory(context), 0, nReuse, -1)) {
+        lastError_ = "llama_memory_seq_rm 失败，无法清理 KV cache";
         cachedPromptTokens_.clear();
         return;
     }

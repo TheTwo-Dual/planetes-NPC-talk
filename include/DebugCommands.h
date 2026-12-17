@@ -15,8 +15,6 @@
 #include <string>
 #include <vector>
 
-class MockLlmEngine;
-
 struct DebugContext {
     Persona* persona = nullptr;
     std::string* personaPath = nullptr;
@@ -34,7 +32,6 @@ struct DebugContext {
     KnowledgeBase* knowledgeBase = nullptr;
     ILlmEngine* engine = nullptr;
     ILlmEngine* routerEngine = nullptr;
-    MockLlmEngine* mockEngine = nullptr;
     std::string worldKnowledgeDir = "data/knowledge/world";
 };
 

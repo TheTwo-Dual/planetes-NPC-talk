@@ -8,8 +8,12 @@ bool MockLlmEngine::isReady() const {
 }
 
 std::string MockLlmEngine::composeReply(const std::string& prompt) {
+    const bool queued = !queuedReplies_.empty();
     const std::string plain = composePlainReply(prompt);
-    if (!jsonMode_ || plain.empty() ||
+    const bool alreadyJson =
+        plain.find('{') != std::string::npos &&
+        plain.find("\"dialogue\"") != std::string::npos;
+    if (queued || !jsonMode_ || plain.empty() || alreadyJson ||
         prompt.find("\"dialogue\"") == std::string::npos) {
         return plain;
     }
@@ -123,10 +127,14 @@ std::string MockLlmEngine::generate(const std::string& prompt) {
     return composeReply(prompt);
 }
 
-void MockLlmEngine::generateStream(const std::string& prompt, TokenCallback callback) {
+void MockLlmEngine::generateStream(const std::string& prompt, TokenCallback callback,
+                                   bool jsonMode) {
     ++generateCount_;
     streamChunkCount_ = 0;
+    const bool previousJsonMode = jsonMode_;
+    jsonMode_ = jsonMode_ || jsonMode;
     const std::string text = composeReply(prompt);
+    jsonMode_ = previousJsonMode;
     if (text.empty() || !callback) {
         return;
     }

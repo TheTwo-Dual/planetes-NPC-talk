@@ -71,6 +71,10 @@ int main() {
     expectTrue("chunks_are_utf8_chars", allTiny);
 
     PromptBuilder builder;
+    FeatureFlags streamFlags;
+    streamFlags.enableJsonOutput = false;
+    streamFlags.enableEmote = false;
+    builder.setFlags(streamFlags);
     ResponseGenerator generator(7, &mock, builder);
     std::vector<std::string> genChunks;
     std::string genStreamed;

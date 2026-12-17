@@ -21,6 +21,9 @@
 # Original archive / scratch docs kept locally only
 /attic/
 
+# Vendored llama.cpp checkout (fetched locally for EDAI_ENABLE_LLAMA)
+/third_party/llama.cpp/
+
 # Object/library artifacts
 *.o
 *.a

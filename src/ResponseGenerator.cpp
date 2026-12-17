@@ -6,6 +6,7 @@
 #include "StateParser.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -301,8 +302,13 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     try {
         const bool directStream =
             flags_.enableStreaming && !flags_.enableEmote && !flags_.enableJsonOutput;
+        const char* debugPrompt = std::getenv("EDAI_DEBUG_PROMPT");
+        if (debugPrompt != nullptr && debugPrompt[0] != '0') {
+            std::cerr << "[LLM prompt]\n" << result.prompt << "\n[/LLM prompt]\n";
+        }
         const std::string llmText = runEngine(
-            result.prompt, directStream ? onToken : ILlmEngine::TokenCallback());
+            result.prompt, directStream ? onToken : ILlmEngine::TokenCallback(),
+            flags_.enableJsonOutput);
         if (llmText.empty()) {
             const std::string engineError = engine_->lastError();
             result.fallbackReason = engineError.empty()
@@ -322,10 +328,18 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         emitPipelineStep(PipelineStep::ToolInterception);
         result.mode = GenerateMode::Llm;
 
+        const char* debugRaw = std::getenv("EDAI_DEBUG_LLM_RAW");
+        if (debugRaw != nullptr && debugRaw[0] != '0') {
+            std::cerr << "[LLM raw] " << llmText << "\n";
+        }
+
         if (flags_.enableJsonOutput) {
             if (!applyJsonReply(llmText, &result)) {
                 // A malformed JSON reply is still usable as plain text; keep the
                 // engine fallback warning channel clean for real failures.
+                if (debugRaw != nullptr && debugRaw[0] != '0') {
+                    std::cerr << "[JSON] parse failed: " << result.jsonError << "\n";
+                }
                 result.text = postProcess(llmText);
                 if (result.text.empty()) {
                     result.text = "（沉默了一下）";
@@ -442,14 +456,15 @@ void ResponseGenerator::setMemoryBank(MemoryBank* memoryBank) {
 }
 
 std::string ResponseGenerator::runEngine(const std::string& prompt,
-                                         ILlmEngine::TokenCallback onToken) const {
+                                         ILlmEngine::TokenCallback onToken,
+                                         bool jsonMode) const {
     std::string llmText;
     engine_->generateStream(prompt, [&llmText, onToken](const std::string& piece) {
         llmText += piece;
         if (onToken) {
             onToken(piece);
         }
-    });
+    }, jsonMode);
     return llmText;
 }
 

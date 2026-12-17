@@ -11,8 +11,10 @@ public:
     virtual ~ILlmEngine() = default;
     virtual bool isReady() const = 0;
     virtual std::string generate(const std::string& prompt) = 0;
-    virtual void generateStream(const std::string& prompt, TokenCallback callback) = 0;
+    virtual void generateStream(const std::string& prompt, TokenCallback callback,
+                                bool jsonMode = false) = 0;
     virtual std::string lastError() const = 0;
+    virtual void setJsonMode(bool enabled) { (void)enabled; }
 };
 
 #endif

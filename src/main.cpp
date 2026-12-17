@@ -93,7 +93,6 @@ int main() {
     }
     MockLlmEngine mockEngine;
     const bool useMock = envTruthy("EDAI_LLM_MOCK");
-    mockEngine.setJsonMode(flags.enableJsonOutput);
     LlamaCppEngine llamaEngine(llmConfig);
     ILlmEngine* mainEngine = useMock ? static_cast<ILlmEngine*>(&mockEngine)
                                      : static_cast<ILlmEngine*>(&llamaEngine);
@@ -195,6 +194,12 @@ int main() {
         std::cout << "[警告] " << mainEngine->lastError()
                   << "，对话将回退到模板模式。\n";
     }
+    if (const char* rawPrompt = std::getenv("EDAI_RAW_PROMPT")) {
+        if (rawPrompt[0] != '\0') {
+            std::cout << mainEngine->generate(rawPrompt) << std::endl;
+            return 0;
+        }
+    }
     if (llmConfig.memoryMode == MemoryMode::WINDOW_ONLY) {
         std::cout << "记忆模式: WINDOW_ONLY（仅滑动窗口）\n";
     } else {
@@ -231,7 +236,6 @@ int main() {
     debugCtx.knowledgeBase = &knowledgeBase;
     debugCtx.engine = mainEngine;
     debugCtx.routerEngine = systemEngine;
-    debugCtx.mockEngine = useMock ? &mockEngine : nullptr;
     debugCtx.worldKnowledgeDir = worldDir;
     DebugCommands debug(debugCtx);
 

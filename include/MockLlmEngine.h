@@ -11,7 +11,8 @@ class MockLlmEngine : public ILlmEngine {
 public:
     bool isReady() const override;
     std::string generate(const std::string& prompt) override;
-    void generateStream(const std::string& prompt, TokenCallback callback) override;
+    void generateStream(const std::string& prompt, TokenCallback callback,
+                        bool jsonMode = false) override;
     std::string lastError() const override;
 
     const std::string& lastPrompt() const;
@@ -22,7 +23,7 @@ public:
     void setStreamDelay(std::chrono::milliseconds delay);
     void enqueueReply(const std::string& text);
     void clearQueuedReplies();
-    void setJsonMode(bool enabled);
+    void setJsonMode(bool enabled) override;
 
 private:
     bool ready_ = true;
