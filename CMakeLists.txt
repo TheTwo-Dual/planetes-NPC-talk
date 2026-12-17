@@ -150,6 +150,16 @@ add_library(response_generator STATIC src/ResponseGenerator.cpp)
 target_include_directories(response_generator PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(response_generator PUBLIC tokenizer knowledge_base llm intelligent_cache memory_bank action_parser feature_flags input_validator persona)
 
+add_library(scenario_eval_lib STATIC src/ScenarioEval.cpp)
+target_include_directories(scenario_eval_lib PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(scenario_eval_lib PUBLIC response_generator llm memory_bank persona knowledge_base feature_flags)
+
+add_executable(scenario_eval tools/scenario_eval.cpp)
+target_link_libraries(scenario_eval PRIVATE scenario_eval_lib llm)
+if(MINGW)
+    target_link_options(scenario_eval PRIVATE -static-libgcc -static-libstdc++)
+endif()
+
 add_library(debug_commands STATIC src/DebugCommands.cpp)
 target_include_directories(debug_commands PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(debug_commands PUBLIC persona lorebook memory_bank intelligent_cache llm response_generator feature_flags game_context)
@@ -298,6 +308,19 @@ foreach(test_name IN LISTS EDAI_TEST_TARGETS)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endif()
 endforeach()
+
+if(TARGET scenario_eval)
+    add_test(
+        NAME scenario_eval_test
+        COMMAND scenario_eval
+            --mock
+            --workdir ${CMAKE_BINARY_DIR}/testdata/scenario_eval
+            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/forge_promise.scn
+            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/persona_boundary.scn
+            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/mock_memory_recall.scn
+            --scenario ${CMAKE_SOURCE_DIR}/testdata/scenarios/malformed_json.scn
+    )
+endif()
 
 # Extracted original sources are kept for later stages.
 # They are not part of the default MVP build yet.

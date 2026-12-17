@@ -14,7 +14,7 @@ C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引�
 - 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
 - **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
 - 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
-- 43 个 CTest 用例，Mock 模式下全绿。
+- 44 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
 
 ## 构建
 
@@ -117,6 +117,52 @@ ctest --test-dir build_linux --output-on-failure
 ```bash
 ./build_linux/stage26_json_output_test
 ```
+
+## 场景级 eval
+
+场景脚本放在 `testdata/scenarios/*.scn`，用来跑一整段多轮对话，而不是只测单个函数。
+格式是逐行的 `key=value`：
+
+```text
+name=铁匠的承诺
+persona=smith.txt
+memory=user|我叫阿澈，碎星剑先放你这。
+memory=assistant|放心，我收好了。
+turn=我的碎星剑呢？
+mock_reply={"action":"抬头","dialogue":"碎星剑还在我这儿。","emotion":"平静"}
+expect_json=true
+expect_contains=碎星剑
+expect_not_contains=什么剑
+expect_prompt_contains=碎星剑
+```
+
+- `persona` 相对于场景文件所在目录解析。
+- `memory=role|text` 预置长期记忆。
+- `turn=` 开始一轮玩家输入；后面的 `mock_reply` / `expect_*` 都属于这一轮。
+- `mock_reply` 只对 Mock 引擎生效；真实模型会忽略它。
+- 检查项：JSON 是否合法、可见文本包含/不包含、Prompt 是否注入指定记忆。
+
+运行全部示例场景：
+
+```bash
+./build_linux/scenario_eval --mock \
+  --workdir /tmp/scenario_eval \
+  --scenario testdata/scenarios/forge_promise.scn \
+  --scenario testdata/scenarios/persona_boundary.scn \
+  --scenario testdata/scenarios/mock_memory_recall.scn \
+  --scenario testdata/scenarios/malformed_json.scn
+```
+
+用真实模型跑同一批场景：
+
+```bash
+./build_llama/scenario_eval \
+  --model models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
+  --workdir /tmp/scenario_eval \
+  --scenario testdata/scenarios/forge_promise.scn
+```
+
+真实模型模式下 `mock_reply` 会被忽略，检查项仍然生效，适合看人设、记忆和语气是否稳定。
 
 ## 数据与存档
 

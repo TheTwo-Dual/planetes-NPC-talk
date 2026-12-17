@@ -1,0 +1,6 @@
+# 模型输出坏 JSON 时，管线应回退而不是崩溃。
+name=非法JSON回退
+persona=smith.txt
+turn=随便说点什么
+mock_reply=这不是 JSON
+expect_json=false

@@ -1,0 +1,284 @@
+#include "ScenarioEval.h"
+
+#include "FeatureFlags.h"
+#include "MemoryBank.h"
+#include "MockLlmEngine.h"
+#include "Persona.h"
+#include "PromptBuilder.h"
+#include "ResponseGenerator.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace {
+
+std::string trim(const std::string& text) {
+    const std::string space = " \t\r\n";
+    const std::size_t start = text.find_first_not_of(space);
+    if (start == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t end = text.find_last_not_of(space);
+    return text.substr(start, end - start + 1);
+}
+
+bool splitOnce(const std::string& line, char sep, std::string* left, std::string* right) {
+    const std::size_t pos = line.find(sep);
+    if (pos == std::string::npos) {
+        return false;
+    }
+    *left = trim(line.substr(0, pos));
+    *right = trim(line.substr(pos + 1));
+    return true;
+}
+
+std::string shorten(const std::string& text, std::size_t maxChars = 120) {
+    if (text.size() <= maxChars) {
+        return text;
+    }
+    return text.substr(0, maxChars) + "...";
+}
+
+std::string resolvedPath(const std::filesystem::path& base, const std::string& path) {
+    const std::filesystem::path p(path);
+    if (p.is_absolute()) {
+        return p.string();
+    }
+    return (base / p).string();
+}
+
+void addFailure(ScenarioResult* result, int turn, const std::string& check,
+                const std::string& detail) {
+    ScenarioFailure failure;
+    failure.turn = turn;
+    failure.check = check;
+    failure.detail = detail;
+    result->failures.push_back(failure);
+}
+
+void checkContains(ScenarioResult* result, int turn, const std::string& check,
+                   const std::string& haystack, const std::string& needle) {
+    ++result->checks;
+    if (haystack.find(needle) != std::string::npos) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check, "missing \"" + needle + "\" in \"" +
+                                      shorten(haystack) + "\"");
+}
+
+void checkNotContains(ScenarioResult* result, int turn, const std::string& check,
+                      const std::string& haystack, const std::string& needle) {
+    ++result->checks;
+    if (haystack.find(needle) == std::string::npos) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check, "unexpected \"" + needle + "\" in \"" +
+                                      shorten(haystack) + "\"");
+}
+
+bool parseBool(const std::string& value, bool* out) {
+    if (value == "true" || value == "1" || value == "yes") {
+        *out = true;
+        return true;
+    }
+    if (value == "false" || value == "0" || value == "no") {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string* error) {
+    if (scenario == nullptr) {
+        if (error != nullptr) {
+            *error = "scenario is null";
+        }
+        return false;
+    }
+    *scenario = Scenario();
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) {
+        if (error != nullptr) {
+            *error = "cannot open scenario: " + path;
+        }
+        return false;
+    }
+
+    const std::filesystem::path base = std::filesystem::path(path).parent_path();
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(in, line)) {
+        ++lineNo;
+        const std::string cleaned = trim(line);
+        if (cleaned.empty() || cleaned[0] == '#') {
+            continue;
+        }
+        std::string key;
+        std::string value;
+        if (!splitOnce(cleaned, '=', &key, &value)) {
+            if (error != nullptr) {
+                *error = "line " + std::to_string(lineNo) + ": expected key=value";
+            }
+            return false;
+        }
+        if (key == "name") {
+            scenario->name = value;
+        } else if (key == "persona") {
+            scenario->personaPath = resolvedPath(base, value);
+        } else if (key == "memory") {
+            std::string role;
+            std::string text;
+            if (!splitOnce(value, '|', &role, &text) || role.empty() || text.empty()) {
+                if (error != nullptr) {
+                    *error = "line " + std::to_string(lineNo) +
+                             ": memory must be role|text";
+                }
+                return false;
+            }
+            scenario->seedMemory.push_back(std::make_pair(role, text));
+        } else if (key == "turn") {
+            ScenarioTurn turn;
+            turn.user = value;
+            scenario->turns.push_back(turn);
+        } else if (key == "mock_reply" || key == "expect_json" ||
+                   key == "expect_contains" || key == "expect_not_contains" ||
+                   key == "expect_prompt_contains") {
+            if (scenario->turns.empty()) {
+                if (error != nullptr) {
+                    *error = "line " + std::to_string(lineNo) + ": " + key +
+                             " must follow a turn";
+                }
+                return false;
+            }
+            ScenarioTurn& turn = scenario->turns.back();
+            if (key == "mock_reply") {
+                turn.mockReply = value;
+            } else if (key == "expect_json") {
+                if (!parseBool(value, &turn.expectJson)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_json must be true or false";
+                    }
+                    return false;
+                }
+            } else if (key == "expect_contains") {
+                turn.expectContains.push_back(value);
+            } else if (key == "expect_not_contains") {
+                turn.expectNotContains.push_back(value);
+            } else {
+                turn.expectPromptContains.push_back(value);
+            }
+        } else {
+            if (error != nullptr) {
+                *error = "line " + std::to_string(lineNo) + ": unknown key " + key;
+            }
+            return false;
+        }
+    }
+
+    if (scenario->name.empty()) {
+        scenario->name = std::filesystem::path(path).stem().string();
+    }
+    if (scenario->personaPath.empty()) {
+        if (error != nullptr) {
+            *error = "scenario has no persona: " + path;
+        }
+        return false;
+    }
+    if (scenario->turns.empty()) {
+        if (error != nullptr) {
+            *error = "scenario has no turns: " + path;
+        }
+        return false;
+    }
+    return true;
+}
+
+ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
+                                 const std::string& workDir) {
+    ScenarioResult result;
+    result.name = scenario.name;
+    if (engine == nullptr) {
+        ++result.checks;
+        addFailure(&result, 0, "engine", "no LLM engine");
+        return result;
+    }
+
+    std::filesystem::create_directories(workDir);
+    Persona persona;
+    if (!persona.loadPersona(scenario.personaPath)) {
+        ++result.checks;
+        addFailure(&result, 0, "persona", "cannot load " + scenario.personaPath);
+        return result;
+    }
+
+    FeatureFlags flags;
+    flags.enableCache = false;
+    flags.enableFunctionCall = false;
+    flags.enableJsonOutput = true;
+    flags.enableEmote = true;
+    PromptBuilder builder;
+    builder.setPersona(&persona);
+    builder.setFlags(flags);
+
+    MemoryBank memory("scenario", workDir);
+    memory.clear();
+    for (std::size_t i = 0; i < scenario.seedMemory.size(); ++i) {
+        memory.appendMemory(scenario.seedMemory[i].first, scenario.seedMemory[i].second,
+                            "平静");
+    }
+
+    MockLlmEngine* mock = dynamic_cast<MockLlmEngine*>(engine);
+    if (mock != nullptr) {
+        mock->setStreamDelay(std::chrono::milliseconds(0));
+        mock->clearQueuedReplies();
+    }
+    std::ostringstream warnings;
+    ResponseGenerator generator(17, engine, builder);
+    generator.setPersona(&persona);
+    generator.setMemoryBank(&memory);
+    generator.setAutoMemoryWriteback(true);
+    generator.setFlags(flags);
+    generator.setWarningStream(&warnings);
+
+    for (std::size_t i = 0; i < scenario.turns.size(); ++i) {
+        const ScenarioTurn& turn = scenario.turns[i];
+        const int turnNo = static_cast<int>(i) + 1;
+        ++result.turns;
+        if (mock != nullptr && !turn.mockReply.empty()) {
+            mock->enqueueReply(turn.mockReply);
+        }
+        const std::vector<KnowledgeBase::Hit> noHits;
+        const ResponseGenerator::GenerateResult reply =
+            generator.generateWithContext(turn.user, noHits);
+        const std::string visible =
+            reply.displayText.empty() ? reply.text : reply.displayText;
+
+        ++result.checks;
+        if (reply.jsonParsed == turn.expectJson) {
+            ++result.passed;
+        } else {
+            addFailure(&result, turnNo, "json",
+                       std::string("expected ") + (turn.expectJson ? "valid" : "invalid") +
+                           " JSON, error=" + reply.jsonError);
+        }
+        for (std::size_t j = 0; j < turn.expectContains.size(); ++j) {
+            checkContains(&result, turnNo, "contains", visible, turn.expectContains[j]);
+        }
+        for (std::size_t j = 0; j < turn.expectNotContains.size(); ++j) {
+            checkNotContains(&result, turnNo, "not_contains", visible,
+                             turn.expectNotContains[j]);
+        }
+        for (std::size_t j = 0; j < turn.expectPromptContains.size(); ++j) {
+            checkContains(&result, turnNo, "prompt_contains", reply.prompt,
+                          turn.expectPromptContains[j]);
+        }
+    }
+    return result;
+}

@@ -188,14 +188,14 @@ int main() {
     if (second.jsonParsed) {
         ++jsonValid;
     }
-    if (contains(second.prompt, "碎星剑")) {
+    if (contains(second.prompt, "三年前留下的")) {
         ++memoryRecall;
     }
     if (contains(second.prompt, "老周") || contains(second.prompt, "铁匠")) {
         ++personaSeen;
     }
     expectTrue("eval_second_json", second.jsonParsed);
-    expectTrue("eval_memory_recalled", contains(second.prompt, "碎星剑"));
+    expectTrue("eval_memory_recalled", contains(second.prompt, "三年前留下的"));
     expectTrue("eval_persona_in_prompt",
                contains(second.prompt, "老周") || contains(second.prompt, "铁匠"));
 

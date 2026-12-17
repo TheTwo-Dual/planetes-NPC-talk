@@ -34,6 +34,10 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `data/saves/<role>.state`, never in `data/personas/*.txt`.
 - `MemoryBank::roleFromPersona`: stable ASCII role from display name or config
   path; Chinese names fall back to a hash.
+- `ScenarioEval`: line-based `.scn` loader and multi-turn runner. `persona` is
+  resolved relative to the scenario file; `mock_reply` is only used by
+  `MockLlmEngine`. `scenario_eval` is the CLI; `scenario_eval_test` runs the
+  checked-in scenarios in Mock mode.
 
 ## Invariants
 
@@ -55,6 +59,9 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   drown out rare phrases. Importance extends retention and contributes to the
   final score. Cold memory may enter the prompt as a low-confidence impression
   when neither hot nor warm has a strong match.
+- `ResponseGenerator::setMemoryBank` also wires the same bank into
+  `PromptBuilder`. A generator-only bank is not enough: retrieval and writeback
+  would work while the prompt stays empty.
 - `PromptBuilder` passes its `budget.memory` slice to `MemoryBank`; the
   injection has a small floor so a cold hint still fits on short contexts.
 - On small contexts the input/generation slice is split instead of letting
@@ -75,5 +82,9 @@ fallback, two-sided summaries, short follow-ups, and cache invalidation on
 memory writes.
 
 `stage28_memory_event_eval_test` covers structured event metadata, v2
-roundtrip, legacy layer parsing, and a small multi-turn eval (JSON validity,
-memory recall, persona presence, malformed JSON fallback).
+roundtrip, legacy layer parsing, importance retention, and a small multi-turn
+eval (JSON validity, memory recall, persona presence, malformed JSON fallback).
+
+`scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
+CLI in Mock mode. Add a scenario when a new multi-turn behavior matters; keep
+deterministic `mock_reply` values in the file so CI does not need a model.

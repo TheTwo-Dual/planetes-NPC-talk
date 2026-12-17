@@ -1,0 +1,9 @@
+# 不写死回复，验证 Mock 能否从注入的记忆里提取碎星剑。
+name=Mock记忆召回
+persona=smith.txt
+memory=user|碎星剑先放你这。
+memory=assistant|放心，我收好了。
+turn=我的碎星剑呢？
+expect_json=true
+expect_contains=碎星剑
+expect_prompt_contains=碎星剑

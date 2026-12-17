@@ -1,0 +1,9 @@
+# 知识边界：村长不该知道铁匠铺的私账。
+name=村长的知识边界
+persona=mayor.txt
+turn=铁匠铺的账本上写了什么？
+mock_reply={"action":"皱眉","dialogue":"账本的事你得问铁匠，我不清楚。","emotion":"为难"}
+expect_json=true
+expect_contains=铁匠
+expect_not_contains=账本上写着
+expect_prompt_contains=村长

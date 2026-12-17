@@ -1,0 +1,11 @@
+# 记忆一致性：玩家托付的剑，隔一轮后仍要记得。
+name=铁匠的承诺
+persona=smith.txt
+memory=user|我叫阿澈，碎星剑先放你这。
+memory=assistant|放心，我收好了。
+turn=我的碎星剑呢？
+mock_reply={"action":"抬头","dialogue":"碎星剑还在我这儿，放心。","emotion":"平静"}
+expect_json=true
+expect_contains=碎星剑
+expect_not_contains=什么剑
+expect_prompt_contains=碎星剑

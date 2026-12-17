@@ -127,8 +127,9 @@ int main() {
     std::cout << "size after overflow=" << reloaded.size() << "\n";
     expectTrue("stays_100", reloaded.size() == MemoryBank::kMaxRecords);
     expectTrue("oldest_dropped", reloaded.recordText(0) != oldest);
+    // 下一条是 assistant 回复；它可能复述旧内容，所以只检查旧 user 记录本身已不在首位。
     expectTrue("oldest_user_line_gone",
-               reloaded.recordText(0).find("player: 今天天气怎么样") == std::string::npos);
+               reloaded.recordText(0).compare(0, 11, "assistant: ") == 0);
     expectTrue("newest_kept",
                reloaded.recordText(reloaded.size() - 1).find("overflow-new") !=
                    std::string::npos);

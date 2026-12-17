@@ -453,6 +453,7 @@ void ResponseGenerator::setCache(IntelligentCache* cache) {
 
 void ResponseGenerator::setMemoryBank(MemoryBank* memoryBank) {
     memoryBank_ = memoryBank;
+    promptBuilder_.setMemoryBank(memoryBank);
 }
 
 std::string ResponseGenerator::runEngine(const std::string& prompt,
