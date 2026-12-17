@@ -244,6 +244,9 @@ target_link_libraries(stage26_json_output_test PRIVATE response_generator llm me
 add_executable(stage27_memory_context_test tests/stage27_memory_context_test.cpp)
 target_link_libraries(stage27_memory_context_test PRIVATE response_generator llm memory_bank dialogue_memory intelligent_cache feature_flags knowledge_base game_context)
 
+add_executable(stage28_memory_event_eval_test tests/stage28_memory_event_eval_test.cpp)
+target_link_libraries(stage28_memory_event_eval_test PRIVATE response_generator llm memory_bank intelligent_cache feature_flags knowledge_base game_context)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -288,6 +291,7 @@ set(EDAI_TEST_TARGETS
     17_6_rp_optimization_test
     stage26_json_output_test
     stage27_memory_context_test
+    stage28_memory_event_eval_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

@@ -46,10 +46,15 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 - Cache key includes normalized user input, flags, game context, persona
   willingness bucket, knowledge hits, memory revision and recent dialogue. A
   memory write or a state-changing reply changes the key on the next turn.
+- `MemoryBank::appendEvent` stores structured events: `eventType`, `location`,
+  `gameTime` and `importance` alongside the text. `Hit` exposes the same
+  metadata. Layer files are v2; the loader still accepts the old
+  `weight|turn|appearance|speaker|text` format.
 - `MemoryBank::search` ranks hot/warm/cold together instead of returning the
   first non-empty layer. Retrieval uses IDF weighting so common tokens do not
-  drown out rare phrases. Cold memory may enter the prompt as a low-confidence
-  impression when neither hot nor warm has a strong match.
+  drown out rare phrases. Importance extends retention and contributes to the
+  final score. Cold memory may enter the prompt as a low-confidence impression
+  when neither hot nor warm has a strong match.
 - `PromptBuilder` passes its `budget.memory` slice to `MemoryBank`; the
   injection has a small floor so a cold hint still fits on short contexts.
 - On small contexts the input/generation slice is split instead of letting
@@ -68,3 +73,7 @@ old emote prompt must set `enableJsonOutput = false`.
 `stage27_memory_context_test` covers cross-layer retrieval, IDF ranking, cold
 fallback, two-sided summaries, short follow-ups, and cache invalidation on
 memory writes.
+
+`stage28_memory_event_eval_test` covers structured event metadata, v2
+roundtrip, legacy layer parsing, and a small multi-turn eval (JSON validity,
+memory recall, persona presence, malformed JSON fallback).

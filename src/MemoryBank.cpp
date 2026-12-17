@@ -201,7 +201,32 @@ bool MemoryBank::appendMemory(const std::string& role, const std::string& conten
     }
     const std::string appearance =
         trim(appearanceID).empty() ? currentAppearance_ : trim(appearanceID);
-    return persistNewRecord(stored, weightFromEmotion(emotion), appearance, speakerId);
+    const double weight = weightFromEmotion(emotion);
+    return persistNewRecord(stored, weight, appearance, speakerId, "dialogue",
+                            std::string(), std::string(), weight);
+}
+
+bool MemoryBank::appendEvent(const MemoryEvent& event) {
+    const std::string text = trim(event.text);
+    if (text.empty()) {
+        return false;
+    }
+    std::string speaker = sanitizeRole(event.speakerId);
+    if (speaker.empty()) {
+        speaker = currentSpeaker_.empty() ? std::string("player") : currentSpeaker_;
+    }
+    const std::string appearance =
+        trim(event.appearanceID).empty() ? currentAppearance_ : trim(event.appearanceID);
+    const std::string eventType =
+        trim(event.eventType).empty() ? std::string("event") : trim(event.eventType);
+    double importance = event.importance;
+    if (importance < 0.0) {
+        importance = 0.5;
+    } else if (importance > 1.0) {
+        importance = 1.0;
+    }
+    return persistNewRecord(text, importance, appearance, speaker, eventType,
+                            trim(event.location), trim(event.gameTime), importance);
 }
 
 std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int topK) const {
@@ -219,7 +244,8 @@ std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int to
         for (std::size_t i = 0; i < layerHits.size(); ++i) {
             Hit hit = layerHits[i];
             hit.score = hit.score * 10 + layerBoost +
-                        static_cast<int>(hit.emotionalWeight * 5.0);
+                        static_cast<int>(hit.emotionalWeight * 5.0) +
+                        static_cast<int>(hit.importance * 5.0);
             hits.push_back(hit);
         }
     };
@@ -379,6 +405,10 @@ std::string MemoryBank::formatLayerDump(Layer layer) const {
             << " turn=" << (*records)[i].bornTurn
             << " face=" << (*records)[i].appearanceID
             << " who=" << (*records)[i].speakerId
+            << " type=" << (*records)[i].eventType
+            << " loc=" << (*records)[i].location
+            << " time=" << (*records)[i].gameTime
+            << " imp=" << formatWeight((*records)[i].importance)
             << " " << (*records)[i].text;
     }
     return oss.str();
@@ -949,7 +979,14 @@ void MemoryBank::closeAppendStream() const {
 
 bool MemoryBank::persistNewRecord(const std::string& text, double weight,
                                  const std::string& appearanceID,
-                                 const std::string& speakerId) {
+                                 const std::string& speakerId,
+                                 const std::string& eventType,
+                                 const std::string& location,
+                                 const std::string& gameTime,
+                                 double importance) {
+    if (importance < 0.0) {
+        importance = weight;
+    }
     bool ok = true;
     if (records_.size() >= kMaxRecords) {
         indexRecord(text);
@@ -969,7 +1006,8 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
         }
         indexRecord(text);
     }
-    addToHot(text, weight, appearanceID, speakerId);
+    addToHot(text, weight, appearanceID, speakerId, eventType, location, gameTime,
+             importance);
     compressLayers();
     rewriteLayerFiles();
     ++revision_;
@@ -978,7 +1016,11 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
 
 void MemoryBank::addToHot(const std::string& text, double weight,
                          const std::string& appearanceID,
-                         const std::string& speakerId) {
+                         const std::string& speakerId,
+                         const std::string& eventType,
+                         const std::string& location,
+                         const std::string& gameTime,
+                         double importance) {
     ++currentTurn_;
     LayerRecord rec;
     rec.text = text;
@@ -986,6 +1028,10 @@ void MemoryBank::addToHot(const std::string& text, double weight,
     rec.bornTurn = currentTurn_;
     rec.appearanceID = appearanceID;
     rec.speakerId = speakerId.empty() ? speakerFromText(text) : speakerId;
+    rec.eventType = eventType.empty() ? std::string("dialogue") : eventType;
+    rec.location = location;
+    rec.gameTime = gameTime;
+    rec.importance = importance < 0.0 ? weight : importance;
     fillTermFreq(&rec);
     hot_.push_back(rec);
 }
@@ -997,7 +1043,7 @@ bool MemoryBank::compressLayers() {
     for (std::size_t i = 0; i < hot_.size(); ++i) {
         const LayerRecord& rec = hot_[i];
         const int age = currentTurn_ - rec.bornTurn;
-        if (age < retentionWindow(rec.emotionalWeight)) {
+        if (age < retentionWindow(std::max(rec.emotionalWeight, rec.importance))) {
             keptHot.push_back(rec);
             continue;
         }
@@ -1020,6 +1066,10 @@ bool MemoryBank::compressLayers() {
         cold.bornTurn = packed.front().bornTurn;
         cold.appearanceID = packed.front().appearanceID;
         cold.speakerId = packed.front().speakerId;
+        cold.eventType = "summary";
+        cold.location = packed.front().location;
+        cold.gameTime = packed.front().gameTime;
+        cold.importance = packed.front().importance;
         fillTermFreq(&cold);
         cold_.push_back(cold);
         warm_.erase(warm_.begin(),
@@ -1042,9 +1092,15 @@ bool MemoryBank::rewriteLayerFile(const std::string& path,
         return false;
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
-        out << formatWeight(records[i].emotionalWeight) << "|"
-            << records[i].bornTurn << "|" << records[i].appearanceID << "|"
-            << records[i].speakerId << "|" << records[i].text << "\n";
+        out << "v2|" << formatWeight(records[i].emotionalWeight) << "|"
+            << records[i].bornTurn << "|"
+            << sanitizeField(records[i].appearanceID) << "|"
+            << sanitizeField(records[i].speakerId) << "|"
+            << sanitizeField(records[i].eventType) << "|"
+            << sanitizeField(records[i].location) << "|"
+            << sanitizeField(records[i].gameTime) << "|"
+            << formatWeight(records[i].importance) << "|"
+            << records[i].text << "\n";
         if (!out) {
             return false;
         }
@@ -1070,39 +1126,76 @@ bool MemoryBank::loadLayerFile(const std::string& path, std::vector<LayerRecord>
         LayerRecord rec;
         rec.emotionalWeight = 0.2;
         rec.bornTurn = 0;
-        std::vector<std::string> parts;
-        std::size_t start = 0;
-        for (int i = 0; i < 4; ++i) {
-            const std::size_t bar = cleaned.find('|', start);
-            if (bar == std::string::npos) {
-                parts.clear();
-                break;
+        rec.eventType = "dialogue";
+        rec.importance = 0.2;
+        if (cleaned.compare(0, 3, "v2|") == 0) {
+            std::vector<std::string> parts;
+            std::size_t start = 3;
+            for (int i = 0; i < 8; ++i) {
+                const std::size_t bar = cleaned.find('|', start);
+                if (bar == std::string::npos) {
+                    parts.clear();
+                    break;
+                }
+                parts.push_back(cleaned.substr(start, bar - start));
+                start = bar + 1;
             }
-            parts.push_back(cleaned.substr(start, bar - start));
-            start = bar + 1;
-        }
-        if (parts.size() == 4) {
-            std::istringstream wss(parts[0]);
-            wss >> rec.emotionalWeight;
-            std::istringstream tss(parts[1]);
-            tss >> rec.bornTurn;
-            rec.appearanceID = parts[2];
-            rec.speakerId = parts[3];
-            rec.text = cleaned.substr(start);
-        } else {
-            const std::size_t first = cleaned.find('|');
-            const std::size_t second =
-                first == std::string::npos ? std::string::npos : cleaned.find('|', first + 1);
-            if (first != std::string::npos && second != std::string::npos) {
-                std::istringstream wss(cleaned.substr(0, first));
+            if (parts.size() == 8) {
+                std::istringstream wss(parts[0]);
                 wss >> rec.emotionalWeight;
-                std::istringstream tss(cleaned.substr(first + 1, second - first - 1));
+                std::istringstream tss(parts[1]);
                 tss >> rec.bornTurn;
-                rec.text = cleaned.substr(second + 1);
+                rec.appearanceID = parts[2];
+                rec.speakerId = parts[3];
+                rec.eventType = parts[4].empty() ? std::string("dialogue") : parts[4];
+                rec.location = parts[5];
+                rec.gameTime = parts[6];
+                std::istringstream iss(parts[7]);
+                iss >> rec.importance;
+                rec.text = cleaned.substr(start);
             } else {
                 rec.text = cleaned;
+                rec.speakerId = speakerFromText(rec.text);
             }
-            rec.speakerId = speakerFromText(rec.text);
+        } else {
+            std::vector<std::string> parts;
+            std::size_t start = 0;
+            for (int i = 0; i < 4; ++i) {
+                const std::size_t bar = cleaned.find('|', start);
+                if (bar == std::string::npos) {
+                    parts.clear();
+                    break;
+                }
+                parts.push_back(cleaned.substr(start, bar - start));
+                start = bar + 1;
+            }
+            if (parts.size() == 4) {
+                std::istringstream wss(parts[0]);
+                wss >> rec.emotionalWeight;
+                std::istringstream tss(parts[1]);
+                tss >> rec.bornTurn;
+                rec.appearanceID = parts[2];
+                rec.speakerId = parts[3];
+                rec.text = cleaned.substr(start);
+            } else {
+                const std::size_t first = cleaned.find('|');
+                const std::size_t second =
+                    first == std::string::npos ? std::string::npos
+                                               : cleaned.find('|', first + 1);
+                if (first != std::string::npos && second != std::string::npos) {
+                    std::istringstream wss(cleaned.substr(0, first));
+                    wss >> rec.emotionalWeight;
+                    std::istringstream tss(cleaned.substr(first + 1, second - first - 1));
+                    tss >> rec.bornTurn;
+                    rec.text = cleaned.substr(second + 1);
+                } else {
+                    rec.text = cleaned;
+                }
+                rec.speakerId = speakerFromText(rec.text);
+            }
+        }
+        if (rec.importance <= 0.0) {
+            rec.importance = rec.emotionalWeight;
         }
         fillTermFreq(&rec);
         records->push_back(rec);
@@ -1199,6 +1292,10 @@ std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerReco
         hit.emotionalWeight = rec.emotionalWeight;
         hit.appearanceID = rec.appearanceID;
         hit.speakerId = rec.speakerId;
+        hit.eventType = rec.eventType;
+        hit.location = rec.location;
+        hit.gameTime = rec.gameTime;
+        hit.importance = rec.importance;
         hits.push_back(hit);
     }
     return hits;
@@ -1250,6 +1347,16 @@ std::string MemoryBank::trim(const std::string& text) {
     }
     const std::size_t end = text.find_last_not_of(space);
     return text.substr(start, end - start + 1);
+}
+
+std::string MemoryBank::sanitizeField(const std::string& text) {
+    std::string out = trim(text);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (out[i] == '|' || out[i] == '\n' || out[i] == '\r') {
+            out[i] = ' ';
+        }
+    }
+    return out;
 }
 
 bool MemoryBank::isMeaningfulToken(const std::string& token) {

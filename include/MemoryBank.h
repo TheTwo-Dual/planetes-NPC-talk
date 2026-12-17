@@ -18,6 +18,16 @@ public:
         Cold
     };
 
+    struct MemoryEvent {
+        std::string text;
+        std::string speakerId;
+        std::string appearanceID;
+        std::string eventType = "dialogue";
+        std::string location;
+        std::string gameTime;
+        double importance = 0.5;
+    };
+
     struct Hit {
         std::string text;
         std::string role;
@@ -27,6 +37,10 @@ public:
         double emotionalWeight;
         std::string appearanceID;
         std::string speakerId;
+        std::string eventType;
+        std::string location;
+        std::string gameTime;
+        double importance = 0.0;
     };
 
     struct ToolCall {
@@ -80,6 +94,7 @@ public:
                       const std::string& emotion);
     bool appendMemory(const std::string& role, const std::string& content,
                       const std::string& emotion, const std::string& appearanceID);
+    bool appendEvent(const MemoryEvent& event);
 
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
@@ -147,6 +162,10 @@ private:
         int bornTurn;
         std::string appearanceID;
         std::string speakerId;
+        std::string eventType;
+        std::string location;
+        std::string gameTime;
+        double importance;
         std::map<std::string, int> termFreq;
     };
 
@@ -174,9 +193,17 @@ private:
     bool openAppendStream();
     void closeAppendStream() const;
     bool persistNewRecord(const std::string& text, double weight,
-                          const std::string& appearanceID, const std::string& speakerId);
+                          const std::string& appearanceID, const std::string& speakerId,
+                          const std::string& eventType = "dialogue",
+                          const std::string& location = std::string(),
+                          const std::string& gameTime = std::string(),
+                          double importance = -1.0);
     void addToHot(const std::string& text, double weight, const std::string& appearanceID,
-                  const std::string& speakerId);
+                  const std::string& speakerId,
+                  const std::string& eventType = "dialogue",
+                  const std::string& location = std::string(),
+                  const std::string& gameTime = std::string(),
+                  double importance = -1.0);
     bool compressLayers();
     bool rewriteLayerFiles() const;
     bool rewriteLayerFile(const std::string& path, const std::vector<LayerRecord>& records) const;
@@ -189,6 +216,7 @@ private:
     std::string layerFilePath(const char* suffix) const;
     bool isAllowedSpeaker(const std::string& role) const;
     static std::string trim(const std::string& text);
+    static std::string sanitizeField(const std::string& text);
     static bool isSpeakerTag(const std::string& role);
     static bool isMeaningfulToken(const std::string& token);
     static int tokenWeight(const std::string& token);

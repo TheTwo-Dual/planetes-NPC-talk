@@ -9,11 +9,12 @@ C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引�
 - 10 步对话管线：输入校验 → 缓存 → 越狱检测 → 人设/意愿 → 意图工具 → Prompt 拼装 →
   LLM 生成 → 工具拦截 → 自然收尾 → 记忆写回。
 - 分层知识库、世界书、短期窗口记忆、长期记忆库（hot/warm/cold）、LLM 摘要。
-- 长期记忆跨层统一排序：hot/warm/cold 同时检索，IDF 降低常见词干扰；冷记忆在近期只有弱命中时以低置信度回退。
+- 长期记忆以结构化事件写入：`eventType`、`location`、`gameTime`、`importance` 与说话人/外观一起保存；hot/warm/cold 是检索视图。
+- 长期记忆跨层统一排序：hot/warm/cold 同时检索，IDF 降低常见词干扰；重要事件保留更久，冷记忆在近期只有弱命中时以低置信度回退。
 - 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
 - **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
 - 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
-- 42 个 CTest 用例，Mock 模式下全绿。
+- 43 个 CTest 用例，Mock 模式下全绿。
 
 ## 构建
 
@@ -122,6 +123,7 @@ ctest --test-dir build_linux --output-on-failure
 - 人设静态配置：`data/personas/*.txt`，对话不会改写这些文件。
 - 人设运行时状态：`data/saves/<role>.state`，保存好感度、状态、对话意愿、情绪。
 - 长期记忆：`memory_bank_<role>.txt` / `.hot.txt` / `.warm.txt` / `.cold.txt`。
+  layer 文件为 v2 格式，旧 4 字段格式仍可读取。
 - 回复缓存：`cache.dat`。
 - 玩家画像：`data/user_profile.txt`。
 
