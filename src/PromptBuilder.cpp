@@ -74,10 +74,17 @@ PromptBuilder::Budget PromptBuilder::computeBudget(int nCtx, int nPredict) {
     budget.window = ratioBudget(budget.total, kRatioWindow);
 
     const int inputPlusGen = ratioBudget(budget.total, kRatioInputPlusGen);
-    budget.generation = std::min(nPredict, std::max(1, inputPlusGen - 1));
-    budget.input = inputPlusGen - budget.generation;
+    int generation = std::min(nPredict, std::max(1, inputPlusGen - 1));
+    if (nPredict >= inputPlusGen) {
+        // On small contexts a full nPredict reservation leaves the player with
+        // almost no input budget. Split the slice instead of starving it.
+        generation = std::max(1, inputPlusGen / 2);
+    }
+    budget.generation = generation;
+    budget.input = inputPlusGen - generation;
     if (budget.input < kMinModuleBudget) {
         budget.input = kMinModuleBudget;
+        budget.generation = std::max(1, inputPlusGen - budget.input);
     }
     return budget;
 }

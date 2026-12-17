@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -452,16 +453,20 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
     int remaining = budget.tokens > 0 ? budget.tokens : 1;
 
     std::vector<Hit> warmHits;
+    std::vector<Hit> hotHits;
     if (!query.empty()) {
         warmHits = searchWarm(query, kWarmHitMax);
+        hotHits = searchLayer(hot_, query, 1, Layer::Hot);
     }
 
     // Cold memory is normally explicit (search_memory tool), but when neither
-    // hot nor warm has a lexical match, let the strongest cold memory surface
-    // as a low-confidence impression instead of losing it forever.
+    // hot nor warm has a strong lexical match, let the strongest cold memory
+    // surface as a low-confidence impression instead of losing it forever.
+    const int kStrongMatchScore = 2;
+    const bool weakHot = hotHits.empty() || hotHits[0].score < kStrongMatchScore;
+    const bool weakWarm = warmHits.empty() || warmHits[0].score < kStrongMatchScore;
     bool includeCold = budget.includeCold;
-    if (!includeCold && !query.empty() && warmHits.empty() &&
-        searchLayer(hot_, query, 1, Layer::Hot).empty()) {
+    if (!includeCold && !query.empty() && weakHot && weakWarm) {
         includeCold = true;
     }
 
@@ -1138,9 +1143,26 @@ std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerReco
     if (tokens.empty()) {
         return hits;
     }
+    std::map<std::string, int> docFreq;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (docFreq.count(tokens[i]) != 0) {
+            continue;
+        }
+        for (std::size_t j = 0; j < records.size(); ++j) {
+            if (records[j].termFreq.count(tokens[i]) != 0) {
+                ++docFreq[tokens[i]];
+            }
+        }
+    }
+
     std::map<int, int> scores;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
-        const int weight = tokenWeight(tokens[i]);
+        // Common tokens such as a lone "剑" should not outweigh a rare phrase
+        // like "碎星剑" just because every training note contains them.
+        const double idf = 1.0 + std::log((static_cast<double>(records.size()) + 1.0) /
+                                          (static_cast<double>(docFreq[tokens[i]]) + 1.0));
+        const int weight = std::max(
+            1, static_cast<int>(std::lround(tokenWeight(tokens[i]) * idf)));
         for (std::size_t j = 0; j < records.size(); ++j) {
             std::map<std::string, int>::const_iterator freqIt =
                 records[j].termFreq.find(tokens[i]);

@@ -70,11 +70,24 @@ int main() {
               << " coldStar=" << coldStar << " hotSword=" << hotSword << "\n";
     expectTrue("cold_star_surfaces_with_hot_weak_match", coldStar);
     expectTrue("hot_weak_match_still_present", hotSword);
+    expectTrue("cold_star_ranked_first",
+               !starHits.empty() && contains(starHits[0].text, "碎星"));
 
     const std::vector<MemoryBank::Hit> recentHits = bank.search("剑术练习第30轮", 3);
     expectTrue("recent_query_prefers_hot",
                !recentHits.empty() &&
                    recentHits[0].layer == MemoryBank::Layer::Hot);
+
+    MemoryBank::InjectionBudget budget;
+    budget.tokens = 200;
+    const MemoryBank::PromptInjection weakInjection =
+        bank.buildPromptInjection("碎星剑", budget);
+    expectTrue("cold_fallback_beats_weak_hot",
+               contains(weakInjection.text, "【模糊的记忆】"));
+    const MemoryBank::PromptInjection strongInjection =
+        bank.buildPromptInjection("剑术练习第30轮", budget);
+    expectTrue("strong_hot_suppresses_cold",
+               !contains(strongInjection.text, "【模糊的记忆】"));
 
     std::cout << "===== 2. Short follow-up keeps summary =====\n";
     DialogueMemory dialogue(1, MemoryMode::WINDOW_WITH_SUMMARY);
@@ -83,6 +96,8 @@ int main() {
     dialogue.addUser("它现在在哪");
     dialogue.addAssistant("收在仓库里。");
     expectTrue("summary_created", !dialogue.historicalSummaries().empty());
+    expectTrue("summary_keeps_assistant",
+               contains(dialogue.formatHistoricalSummaries(), "角色回应了"));
 
     PromptBuilder builder;
     FeatureFlags flags;

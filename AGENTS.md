@@ -47,10 +47,15 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   willingness bucket, knowledge hits, memory revision and recent dialogue. A
   memory write or a state-changing reply changes the key on the next turn.
 - `MemoryBank::search` ranks hot/warm/cold together instead of returning the
-  first non-empty layer. Cold memory may enter the prompt as a low-confidence
-  impression when neither hot nor warm matches lexically.
+  first non-empty layer. Retrieval uses IDF weighting so common tokens do not
+  drown out rare phrases. Cold memory may enter the prompt as a low-confidence
+  impression when neither hot nor warm has a strong match.
 - `PromptBuilder` passes its `budget.memory` slice to `MemoryBank`; the
   injection has a small floor so a cold hint still fits on short contexts.
+- On small contexts the input/generation slice is split instead of letting
+  `nPredict` consume nearly all of it.
+- `DialogueMemory` summaries keep both sides of an evicted exchange: what the
+  player asked and what the NPC answered.
 - All test executables must be registered in `EDAI_TEST_TARGETS` in
   `CMakeLists.txt`.
 
@@ -60,5 +65,6 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 fallback, cache re-parse, persona state and role naming. Tests that assert the
 old emote prompt must set `enableJsonOutput = false`.
 
-`stage27_memory_context_test` covers cross-layer retrieval, cold fallback,
-summary retention on short follow-ups, and cache invalidation on memory writes.
+`stage27_memory_context_test` covers cross-layer retrieval, IDF ranking, cold
+fallback, two-sided summaries, short follow-ups, and cache invalidation on
+memory writes.

@@ -128,10 +128,12 @@ void DialogueMemory::flushPendingSummary() {
 
 std::string DialogueMemory::summarizeMessages(const std::vector<ChatMessage>& batch) const {
     std::string userText;
+    std::string assistantText;
     for (std::size_t i = 0; i < batch.size(); ++i) {
-        if (batch[i].role == "user") {
+        if (batch[i].role == "user" && userText.empty()) {
             userText = batch[i].content;
-            break;
+        } else if (batch[i].role == "assistant" && assistantText.empty()) {
+            assistantText = batch[i].content;
         }
     }
     if (userText.empty() && !batch.empty()) {
@@ -141,7 +143,12 @@ std::string DialogueMemory::summarizeMessages(const std::vector<ChatMessage>& ba
     if (keywords.empty()) {
         return std::string();
     }
-    return "用户之前询问了" + keywords;
+    std::string summary = "用户之前询问了" + keywords;
+    const std::string answer = extractKeywords(assistantText);
+    if (!answer.empty()) {
+        summary += "，角色回应了" + answer;
+    }
+    return summary;
 }
 
 std::string DialogueMemory::extractKeywords(const std::string& text) {

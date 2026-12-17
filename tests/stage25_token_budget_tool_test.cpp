@@ -86,6 +86,9 @@ int main() {
                b2048.input + b2048.generation == 384);
     expectTrue("small_ctx_scales", b512.total == 384);
     expectTrue("small_ctx_input_positive", b512.input >= 1);
+    expectTrue("small_ctx_input_share", b512.input >= 24);
+    expectTrue("small_ctx_input_gen_sum",
+               b512.input + b512.generation == 96);
 
     LlmConfig tiny;
     tiny.nCtx = 63;
