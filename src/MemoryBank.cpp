@@ -61,6 +61,7 @@ std::string formatWeight(double weight) {
 MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
     : role_(sanitizeRole(role)),
       directory_(directory.empty() ? std::string(".") : directory),
+      facts_(sanitizeRole(role), directory.empty() ? std::string(".") : directory),
       currentSpeaker_("player"),
       currentTurn_(0),
       revision_(0),
@@ -83,6 +84,7 @@ bool MemoryBank::load() {
     hot_.clear();
     warm_.clear();
     cold_.clear();
+    facts_.load();
     currentTurn_ = 0;
     ++revision_;
     std::ifstream in(filePath_.c_str());
@@ -121,7 +123,8 @@ bool MemoryBank::load() {
         maxTurn = std::max(maxTurn, cold_[i].bornTurn);
     }
     currentTurn_ = std::max(maxTurn, static_cast<int>(records_.size()));
-    return !records_.empty() || loadedHot || loadedWarm || loadedCold;
+    return !records_.empty() || loadedHot || loadedWarm || loadedCold ||
+           facts_.size() > 0;
 }
 
 bool MemoryBank::flush() {
@@ -133,6 +136,9 @@ bool MemoryBank::flush() {
         }
     }
     if (!rewriteLayerFiles()) {
+        ok = false;
+    }
+    if (!facts_.flush()) {
         ok = false;
     }
     return ok;
@@ -147,6 +153,7 @@ bool MemoryBank::switchRole(const std::string& role) {
     closeAppendStream();
     role_ = cleaned;
     filePath_ = joinPath(directory_, roleFileName(role_));
+    facts_.switchRole(role_, directory_);
     load();
     return true;
 }
@@ -227,6 +234,53 @@ bool MemoryBank::appendEvent(const MemoryEvent& event) {
     }
     return persistNewRecord(text, importance, appearance, speaker, eventType,
                             trim(event.location), trim(event.gameTime), importance);
+}
+
+
+bool MemoryBank::addFact(const MemoryFacts::Fact& fact) {
+    const bool ok = facts_.addOrUpdate(fact);
+    if (ok) {
+        ++revision_;
+    }
+    return ok;
+}
+
+bool MemoryBank::markFactStatus(const std::string& subject, const std::string& predicate,
+                                const std::string& object, const std::string& status) {
+    const bool ok = facts_.markStatus(subject, predicate, object, status);
+    if (ok) {
+        ++revision_;
+    }
+    return ok;
+}
+
+std::vector<MemoryFacts::Fact> MemoryBank::searchFacts(const std::string& query, int topK,
+                                                       bool activeOnly) const {
+    return facts_.search(query, topK, activeOnly);
+}
+
+std::string MemoryBank::formatFacts(const std::string& query, int topK,
+                                    int tokenBudget) const {
+    return facts_.formatForPrompt(query, topK, tokenBudget);
+}
+
+bool MemoryBank::recordTurnFacts(const std::string& userInput,
+                                 const std::string& assistantReply,
+                                 const std::string& gameTime,
+                                 const std::string& location) {
+    std::vector<MemoryFacts::Fact> extracted;
+    if (!MemoryFacts::extractFromTurn(userInput, assistantReply, gameTime, location,
+                                      std::max(1, currentTurn_), &extracted)) {
+        return false;
+    }
+    bool any = false;
+    for (std::size_t i = 0; i < extracted.size(); ++i) {
+        any = facts_.addOrUpdate(extracted[i]) || any;
+    }
+    if (any) {
+        ++revision_;
+    }
+    return any;
 }
 
 std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int topK) const {
@@ -697,6 +751,7 @@ void MemoryBank::clear() {
     hot_.clear();
     warm_.clear();
     cold_.clear();
+    facts_.clear();
     currentTurn_ = 0;
     ++revision_;
     std::ofstream out(filePath_.c_str(), std::ios::trunc);

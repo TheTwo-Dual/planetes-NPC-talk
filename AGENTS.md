@@ -81,6 +81,19 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `gameTime` and `importance` alongside the text. `Hit` exposes the same
   metadata. Layer files are v2; the loader still accepts the old
   `weight|turn|appearance|speaker|text` format.
+- `MemoryFacts` is the structured fact layer (`<role>.facts.txt`), separate from
+  hot/warm/cold events. Facts are keyed by `subject|predicate|object`, carry
+  `source` (`witnessed`/`heard`/`rumor`/`inferred`), `status`
+  (`active`/`done`/`declined`/`superseded`) and `confidence`. `MemoryBank`
+  forwards `load`/`flush`/`switchRole`/`clear` to it.
+- `ResponseGenerator::emitMemoryWriteback` calls `appendEvent` and then
+  `MemoryBank::recordTurnFacts`, so rule extraction runs on every successful
+  reply. `AddItem` and `StartQuest` also write facts directly.
+- `MemoryFacts::formatForPrompt` injects up to 4 relevant facts, then fills from
+  recent/important active facts so unrelated questions do not hide debts or
+  stored items. Rumor/low-confidence facts go into `【不确定】`.
+- `Persona::life_memory` is a repeatable persona field for fixed backstory. It
+  is injected by `PromptBuilder::formatLifeMemories`, not by `MemoryBank`.
 - `MemoryBank::search` ranks hot/warm/cold together instead of returning the
   first non-empty layer. Retrieval uses IDF weighting so common tokens do not
   drown out rare phrases. Importance extends retention and contributes to the
@@ -112,8 +125,13 @@ memory writes.
 roundtrip, legacy layer parsing, importance retention, and a small multi-turn
 eval (JSON validity, memory recall, persona presence, malformed JSON fallback).
 
+`stage29_memory_facts_test` covers rule extraction (identity, debt, promise,
+item, stored item, rumor, negation), fact persistence/status, prompt formatting,
+and `MemoryBank::recordTurnFacts`.
+
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,
-quest chains, item grants, memory-tool search, and affection changes. Add a
-scenario when a new multi-turn behavior matters; keep deterministic
-`mock_reply` values in the file so CI does not need a model.
+quest chains, item grants, memory-tool search, affection changes, fact
+assertions (`expect_fact`/`expect_no_fact`/`expect_fact_status`) and
+`life_memory` injection. Add a scenario when a new multi-turn behavior matters;
+keep deterministic `mock_reply` values in the file so CI does not need a model.

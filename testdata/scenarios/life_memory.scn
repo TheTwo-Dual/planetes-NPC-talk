@@ -1,0 +1,18 @@
+# 人生记忆：persona 的 life_memory 必须进入 prompt，而不是只存在配置里。
+name=铁匠的人生记忆
+persona=smith.txt
+game_time=秋收前第3天
+location=村口铁匠铺
+
+turn=你为什么不愿意赊账给矿工？
+mock_reply={"action":"放下锤子","dialogue":"十四岁那年，我爹死在北矿。那以后，我不赊账给矿工。","emotion":"沉重"}
+expect_json=true
+expect_contains=北矿
+expect_prompt_contains=十四岁那年
+expect_prompt_contains=父亲死在北矿
+expect_prompt_contains=我不赊账给矿工
+
+turn=你为什么不信任商人？
+mock_reply={"action":"哼了一声","dialogue":"灰精灵商人用假银币骗过我。","emotion":"不悦"}
+expect_json=true
+expect_prompt_contains=假银币

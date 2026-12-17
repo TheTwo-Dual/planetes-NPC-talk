@@ -1,6 +1,7 @@
 #ifndef EDAI_MEMORY_BANK_H
 #define EDAI_MEMORY_BANK_H
 
+#include "MemoryFacts.h"
 #include "Tokenizer.h"
 
 #include <cstdint>
@@ -96,6 +97,19 @@ public:
                       const std::string& emotion, const std::string& appearanceID);
     bool appendEvent(const MemoryEvent& event);
 
+    // Structured facts live beside the episodic Hot/Warm/Cold transcript.
+    bool addFact(const MemoryFacts::Fact& fact);
+    bool markFactStatus(const std::string& subject, const std::string& predicate,
+                        const std::string& object, const std::string& status);
+    std::vector<MemoryFacts::Fact> searchFacts(const std::string& query, int topK = 4,
+                                               bool activeOnly = true) const;
+    std::string formatFacts(const std::string& query, int topK = 4,
+                            int tokenBudget = 180) const;
+    bool recordTurnFacts(const std::string& userInput,
+                         const std::string& assistantReply,
+                         const std::string& gameTime,
+                         const std::string& location);
+
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchCold(const std::string& query, int topK = 1) const;
@@ -172,6 +186,7 @@ private:
     std::string role_;
     std::string directory_;
     std::string filePath_;
+    MemoryFacts facts_;
     std::string currentSpeaker_;
     std::string currentAppearance_;
     Tokenizer tokenizer_;

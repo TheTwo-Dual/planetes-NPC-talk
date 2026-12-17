@@ -20,3 +20,7 @@ talkWillingness=100
 state=地里干活
 knowledge=data
 knowledge_dir=data/knowledge/personas/farmer
+life_memory=小时候旱灾，全家逃荒。我怕旱灾。
+life_memory=蝗虫毁过一季麦子，我天天看天气。
+life_memory=我不识字，被城里人骗过。我不愿谈读书和城里学问。
+life_memory=村长借过我一袋种子，我记着他的情。

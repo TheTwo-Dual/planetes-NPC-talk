@@ -393,6 +393,14 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         loreBlock = lorebook->formatMatches(userInput);
     }
 
+    std::string factBlock;
+    if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
+        const int factBudget = std::min(180, std::max(60, budget.memory / 2));
+        factBlock = memoryBank_->formatFacts(userInput, 4, factBudget);
+    }
+
+    std::string lifeBlock = formatLifeMemories(persona, userInput, 3, 160);
+
     std::string memoryBlock;
     if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
         if (!recalledMemories.empty() && recalledMemories != "search_memory") {
@@ -408,12 +416,16 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             // Keep enough room for a hot line plus a cold low-confidence
             // impression on small contexts, without exceeding the old 0.3*nCtx cap.
             const int memoryFloor = std::min(150, config_.nCtx * 3 / 10);
-            injectionBudget.tokens = std::max(budget.memory, memoryFloor);
+            const int factTokens = estimateTokens(factBlock);
+            injectionBudget.tokens = std::max(1, budget.memory - factTokens);
+            if (injectionBudget.tokens < memoryFloor) {
+                injectionBudget.tokens = std::max(1, memoryFloor - factTokens);
+            }
             injectionBudget.includeCold = includeCold;
             injectionBudget.appearanceID = appearance;
             const MemoryBank::PromptInjection injection =
                 memoryBank_->buildPromptInjection(userInput, injectionBudget);
-            lastMemoryTokens_ = injection.tokens;
+            lastMemoryTokens_ = injection.tokens + estimateTokens(factBlock);
             memoryBlock = injection.text;
         }
     } else if (flags_.enableMemoryBank && !recalledMemories.empty()) {
@@ -454,6 +466,8 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             lastTrimmedEntries_ += before - after;
         }
     };
+    trimAndCount(&lifeBlock, std::max(40, budget.persona / 2), TrimPolicy::Truncate);
+    trimAndCount(&factBlock, std::max(40, budget.memory / 2), TrimPolicy::Truncate);
     trimAndCount(&windowBlock, budget.window, TrimPolicy::DropEntries);
     trimAndCount(&loreBlock, budget.lorebook, TrimPolicy::DropEntries);
     trimAndCount(&refsBlock, budget.knowledge, TrimPolicy::DropEntries);
@@ -474,6 +488,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             oss << secHead << "\n";
         }
         oss << personaBlock << "\n";
+        if (!lifeBlock.empty()) {
+            oss << lifeBlock << "\n";
+        }
         if (!jsonBlock.empty()) {
             oss << jsonBlock << "\n";
         }
@@ -495,6 +512,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         }
         if (!loreBlock.empty()) {
             oss << loreBlock << "\n";
+        }
+        if (!factBlock.empty()) {
+            oss << factBlock << "\n";
         }
         if (!memoryBlock.empty()) {
             oss << memoryBlock << "\n";
@@ -591,6 +611,80 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
               << "，预算=" << lastBudgetTotal_
               << "，裁剪了 " << lastTrimmedEntries_ << " 条。" << std::endl;
     return prompt;
+}
+
+
+std::string PromptBuilder::formatLifeMemories(const Persona* persona,
+                                              const std::string& query,
+                                              int maxItems, int tokenBudget) {
+    if (persona == nullptr || !persona->loaded() || maxItems <= 0 || tokenBudget <= 0) {
+        return std::string();
+    }
+    const std::vector<std::string>& memories = persona->lifeMemories();
+    if (memories.empty()) {
+        return std::string();
+    }
+
+    Tokenizer tokenizer;
+    const std::vector<std::string> queryTokens = tokenizer.tokenize(query).allTokens;
+    struct Ranked {
+        std::string text;
+        int score;
+        std::size_t order;
+    };
+    std::vector<Ranked> ranked;
+    for (std::size_t i = 0; i < memories.size(); ++i) {
+        int score = 0;
+        for (std::size_t j = 0; j < queryTokens.size(); ++j) {
+            if (queryTokens[j].size() < 2) {
+                continue;
+            }
+            if (memories[i].find(queryTokens[j]) != std::string::npos) {
+                score += 2;
+            }
+        }
+        Ranked entry;
+        entry.text = memories[i];
+        entry.score = score;
+        entry.order = i;
+        ranked.push_back(entry);
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+        if (a.score != b.score) {
+            return a.score > b.score;
+        }
+        return a.order < b.order;
+    });
+    if (ranked.empty() || ranked.front().score == 0) {
+        // No topical match: keep the character's strongest authored anchors.
+        ranked.clear();
+        for (std::size_t i = 0; i < memories.size() && static_cast<int>(i) < 3; ++i) {
+            Ranked entry;
+            entry.text = memories[i];
+            entry.score = 0;
+            entry.order = i;
+            ranked.push_back(entry);
+        }
+    }
+
+    std::ostringstream out;
+    out << "【你的人生记忆】\n";
+    int used = estimateTokens("【你的人生记忆】");
+    int added = 0;
+    for (std::size_t i = 0; i < ranked.size() && added < maxItems; ++i) {
+        const std::string line = "- " + ranked[i].text;
+        const int cost = estimateTokens(line);
+        if (used + cost > tokenBudget) {
+            break;
+        }
+        out << line << "\n";
+        used += cost;
+        ++added;
+    }
+    if (added == 0) {
+        return std::string();
+    }
+    return out.str();
 }
 
 void PromptBuilder::setPersona(const Persona* persona) {

@@ -124,6 +124,9 @@ private:
     std::string emoteInstruction() const;
     std::string jsonOutputInstruction() const;
     std::string brevityInstruction() const;
+    static std::string formatLifeMemories(const Persona* persona,
+                                          const std::string& query,
+                                          int maxItems, int tokenBudget);
     static void warnIfSmallContext(int nCtx, bool* warnedFlag);
     static std::size_t utf8Length(const std::string& text);
 };

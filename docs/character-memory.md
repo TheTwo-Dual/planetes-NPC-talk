@@ -1,0 +1,247 @@
+# 角色记忆设计
+
+这份文档说明《Planetes》NPC 的“角色记忆”怎么实现。角色记忆指 NPC 自己的人生记忆：他经历过什么、认识谁、欠了谁、答应过什么、把什么东西放在了哪里。它不是玩家互动日志，也不是聊天窗口的替代品。
+
+Phase 1 已实现。Phase 2 和 Phase 3 是后续计划，接口会尽量保持兼容。
+
+## 1. 设计目标
+
+- NPC 能记住自己的过去，而不是只记住“玩家刚才说了什么”。
+- 事实要能区分来源：亲眼所见、听玩家说、传闻、推断。
+- 事实要能带状态：仍然有效、已经完成、被拒绝、被新事实取代。
+- Prompt 里只放当前最相关的 3–5 条事实，不能把整本账本塞进上下文。
+- 规则抽取优先。小模型（Qwen2.5-0.5B/1.5B）不负责维护记忆账本，C++ 侧负责。
+- 没有模型时也能跑。Mock 引擎下记忆链路必须可测试。
+
+## 2. 记忆分层
+
+| 层 | 内容 | 生命周期 | 当前状态 |
+| --- | --- | --- | --- |
+| 人生记忆 | 角色设定里的关键经历，例如“父亲死在北矿” | 永久，随 persona 加载 | Phase 1 已接入 Prompt |
+| 事实记忆 | 债务、承诺、物品、身份、任务、已知消息 | 长期，可更新状态 | Phase 1 已实现 |
+| 事件记忆 | 对话、任务、模拟事件、旁听 | 长期，hot/warm/cold 检索 | 已有 `MemoryBank` 事件层 |
+| 关系记忆 | 信任、债务、恩怨、对玩家的印象 | 长期，随互动变化 | Phase 2 |
+
+`MemoryBank` 仍然是事件记忆和检索层。`MemoryFacts` 是新增的结构化事实层。两者分开，避免把“事实”和“叙事文本”混成一锅。
+
+## 3. Phase 1：事实记忆与任务状态
+
+### 3.1 数据结构
+
+`include/MemoryFacts.h`：
+
+```cpp
+struct Fact {
+    std::string subject;    // player / npc / 某个人名
+    std::string predicate;  // identity / debt / promise / item / stored_item / quest / knowledge / relation
+    std::string object;     // 阿澈 / 三枚银币 / 碎星剑 / 北坡的墙
+    std::string text;       // 给 Prompt 用的一句自然语言
+    std::string status;     // active / done / declined / superseded
+    std::string source;     // witnessed / heard / rumor / inferred
+    double confidence;      // 0.0–1.0
+    double importance;      // 0.0–1.0
+    int turn;               // 产生时的回合
+    std::string gameTime;
+    std::string location;
+};
+```
+
+事实按 `subject|predicate|object` 去重。重复出现时更新文本、置信度、时间和状态，而不是无限追加。
+
+### 3.2 存储
+
+- 角色级文件：`<memory_dir>/<role>.facts.txt`。
+- 一行一条事实，字段用 `|` 分隔，便于人工检查。
+- `MemoryBank` 负责生命周期：构造、`load`、`flush`、`switchRole`、`clear` 都同步到 `MemoryFacts`。
+- 事实文件与 hot/warm/cold 事件文件分开，避免旧格式迁移问题。
+
+### 3.3 规则抽取
+
+`MemoryFacts::extractFromTurn(userInput, assistantReply, gameTime, location, turn, &out)` 从一轮对话里抽事实。当前规则：
+
+| 触发 | predicate | 例子 |
+| --- | --- | --- |
+| “我叫…”“我的名字是…” | `identity` | 我叫阿澈 |
+| “欠你…”“欠了…”“欠着…” | `debt` | 我欠你三枚银币 |
+| “放你这”“留在你这”“寄放在你” | `stored_item` | 碎星剑先放你这 |
+| “给你”“送你”“交给你”“递给你” | `item` | 这把铁剑给你 |
+| “答应”“我会”“下次”“以后”“来取”“还你” | `promise` | 下次再给你带点好酒 |
+| “听说”“据说”“有人说”“传闻” | `knowledge` | 听说北坡的墙是龙撞塌的 |
+| “救过你”“骗过你”“打过你”“帮过你” | `relation` | 你救过我 |
+
+抽取时做几件小事：
+
+- 去掉“这把/那把/我的/先”等前缀，去掉“先/吧/了/啊”等后缀。
+- “下次再给你…”是承诺，不是已发生的物品给予。
+- “我没有欠你钱”不产生债务事实。
+- 玩家回复“收下/收好/放心”会提高物品事实置信度；“不要/拒绝”把状态改为 `declined`。
+- 传闻的 `source=rumor`、`confidence` 较低，Prompt 会放进“不确定”区。
+
+运行时接入点在 `ResponseGenerator::emitMemoryWriteback`：回复成功后写事件记忆，并调用 `MemoryBank::recordTurnFacts` 抽取事实。`AddItem` 和 `StartQuest` 工具也会直接写事实，避免只靠文本规则漏掉游戏动作。
+
+### 3.4 Prompt 注入
+
+`PromptBuilder` 在记忆区之前注入事实块：
+
+```text
+【你记得】
+- 玩家欠你三枚银币。（秋收前第3天黄昏，村口铁匠铺）【听玩家说】
+- 玩家把碎星剑留在你这里。（秋收前第3天黄昏，村口铁匠铺）【亲眼所见】
+
+【不确定】
+- 北坡的墙是龙撞塌的。【传闻】
+不要用肯定、确凿的语气重复不确定的事。
+```
+
+- 最多 4 条，按相关度和重要度排序。
+- 如果当前问题没有强相关事实，会补最近的/最重要的事实，保证角色不会“突然失忆”。
+- 事实块和事件记忆共用 `budget.memory`，事实先占一小块，剩余给 hot/warm/cold。
+- 小上下文下保留一个记忆下限，避免冷记忆提示被事实块挤掉。
+
+### 3.5 人生记忆
+
+`Persona` 新增 `life_memory` 字段，可重复：
+
+```ini
+life_memory=十四岁那年，父亲死在北矿，尸首都没抬全。从那以后，我不赊账给矿工。
+life_memory=灰精灵商人用假银币骗过我，我对商人很警惕。
+```
+
+这些不是运行时事实，而是角色的固定过去。`PromptBuilder::formatLifeMemories` 会按当前问题挑 3 条注入。`data/personas/*.txt` 和场景用的人设文件都已补上示例。
+
+### 3.6 eval 断言
+
+`.scn` 新增：
+
+```ini
+expect_fact=debt:三枚银币
+expect_no_fact=debt:银币
+expect_fact_status=stored_item:碎星剑:active
+```
+
+- `expect_fact`：存在匹配事实，任意状态。
+- `expect_no_fact`：不存在匹配的 active 事实。
+- `expect_fact_status`：存在匹配事实且状态等于给定值。
+- 规格格式为 `predicate:object`，`expect_fact_status` 为 `predicate:object:status`。
+- 失败信息会打印当前事实列表，方便定位是抽取错、状态错还是检索错。
+
+新增场景：
+
+- `testdata/scenarios/memory_facts.scn`：身份、寄存物品、债务、传闻、Prompt 注入。
+- `testdata/scenarios/life_memory.scn`：人生记忆进入 Prompt。
+
+### 3.7 代码位置
+
+| 文件 | 作用 |
+| --- | --- |
+| `include/MemoryFacts.h` / `src/MemoryFacts.cpp` | 事实结构、存储、检索、规则抽取、Prompt 格式化 |
+| `include/MemoryBank.h` / `src/MemoryBank.cpp` | 事件记忆与事实记忆的统一入口 |
+| `src/ResponseGenerator.cpp` | 回复写回、事实抽取、工具事实 |
+| `src/PromptBuilder.cpp` | 事实块和人生记忆注入 |
+| `include/Persona.h` / `src/Persona.cpp` | `life_memory` 字段 |
+| `include/ScenarioEval.h` / `src/ScenarioEval.cpp` | 新断言与场景级检查 |
+| `tests/stage29_memory_facts_test.cpp` | 抽取、存储、检索、状态、MemoryBank 集成 |
+
+## 4. Phase 2：关系与矛盾
+
+Phase 2 在事实层上增加“人和人之间的账”。
+
+### 4.1 关系状态
+
+新增关系事实或独立结构：
+
+```text
+subject=npc, predicate=trust, object=player, value=+3
+subject=npc, predicate=debt,  object=player, value=三枚银币
+subject=npc, predicate=grudge, object=商人, value=假银币
+```
+
+规则：
+
+- 信任、债务、恩怨分别累计，不混成一个“好感度”。
+- 好感度仍然是玩家可见的粗粒度数值；关系事实是 NPC 内部的细账。
+- 关系变化要有来源。玩家还钱、食言、帮助、欺骗分别写不同事件。
+
+### 4.2 矛盾与版本
+
+- 同一个 `subject|predicate` 出现新 `object` 时，旧事实不删除，状态改为 `superseded`。
+- Prompt 只注入 active 事实；被取代的旧事实保留在文件里，供审计和“NPC 记错/改口”剧情使用。
+- 明确否定（“我没有欠你钱”）不覆盖已有债务，只记录一次 `denied` 事件，避免玩家一句话清账。
+- 事实冲突时保留旧版本，并在 Prompt 里用“你记得……但后来……”的方式表达不确定。
+
+### 4.3 流言与事实分开
+
+- `source=rumor` 的事实永远不升级为 `witnessed`，除非 NPC 亲眼见到。
+- 流言传播时保留原始来源和传播链，避免 NPC 把“听说”说成“亲眼看见”。
+- Prompt 的“不确定”区与“你记得”区分开。
+
+### 4.4 对玩家的印象总结
+
+定期（例如每 10 回合或离开场景时）把玩家互动总结成 1–3 条 `impression` 事实：
+
+```text
+predicate=impression, object=player, text=这个旅人说话客气，但总带着一把来路不明的剑。
+```
+
+总结可以由规则模板完成，也可以在模型可用时用 LLM 摘要；没有模型时退回模板。
+
+## 5. Phase 3：NPC 对 NPC 与模拟事件
+
+### 5.1 日程事件写入记忆
+
+- 每个 NPC 有日程表：打铁、去市集、守夜、回家。
+- 日程事件按时间写入事件记忆，带 `eventType=schedule`、`location`、`gameTime`。
+- 玩家不在场时发生的事，NPC 仍然“经历过”，但只有相关 NPC 能记住。
+
+### 5.2 旁听与传闻传播
+
+- 玩家和 A 的对话，如果 B 在同一地点，B 可以生成一条 `heard` 事实。
+- 传闻按关系网络传播：A 告诉 B，B 的事实 `source=rumor`，并记录 `from=A`。
+- 传播有衰减：每传一手，`confidence` 下降，文本可能被压缩。
+- Prompt 里明确写“你听 A 说”，避免 NPC 把传闻当亲历。
+
+### 5.3 NPC 对 NPC 的关系
+
+- NPC 之间也有 trust/debt/grudge。
+- 玩家可以在 NPC 之间传话、挑拨、还债，事实层记录谁对谁做了什么。
+- 对话生成时只注入当前 NPC 自己记得的版本，不注入“上帝视角”。
+
+### 5.4 向量检索
+
+Phase 1/2 的检索是词法匹配，够用且可解释。出现以下情况再考虑向量检索：
+
+- 事实数量超过几千条，词法召回明显不够。
+- 需要跨语言或同义改写检索。
+- 需要按语义相似度而不是关键词找“旧怨”。
+
+向量检索只作为召回层，事实状态、来源、冲突规则仍然由结构化层决定。
+
+## 6. 不做什么
+
+- 不把玩家互动日志直接当角色记忆。日志是事件层，事实层要经过抽取。
+- 不让小模型自由写记忆账本。模型可以生成对话，但事实写入由 C++ 规则和工具负责。
+- 不把传闻写成事实。来源和置信度必须保留。
+- 不删除旧版本。矛盾事实保留，状态改为 `superseded`。
+
+## 7. 验证
+
+```bash
+cmake -B build_linux -DEDAI_ENABLE_LLAMA=OFF
+cmake --build build_linux -j4
+ctest --test-dir build_linux --output-on-failure
+```
+
+单独跑新场景：
+
+```bash
+./build_linux/scenario_eval --scenario testdata/scenarios/memory_facts.scn --mock
+./build_linux/scenario_eval --scenario testdata/scenarios/life_memory.scn --mock
+```
+
+Phase 1 的验收标准：
+
+- 玩家说“我欠你三枚银币”，下一轮 Prompt 出现这条事实。
+- 玩家说“碎星剑先放你这”，NPC 能在后续对话里记得。
+- “听说……”进入“不确定”区，不被当成亲眼所见。
+- 事实状态可以从 `active` 改为 `done`，且不再进入 active 检索。
+- 没有模型时，Mock 场景和 CTest 全绿。

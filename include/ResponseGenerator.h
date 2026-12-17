@@ -151,7 +151,8 @@ private:
     ILlmEngine* resolveIntentEngine() const;
     void emitPipelineStep(int stage) const;
     void emitMemoryWriteback(const GenerateResult& result,
-                             const std::string& emotion) const;
+                             const std::string& emotion,
+                             const std::string& userInput) const;
 
     void initTemplates();
     std::string pick(const std::vector<std::string>& items) const;

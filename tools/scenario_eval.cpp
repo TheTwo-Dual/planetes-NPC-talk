@@ -104,7 +104,14 @@ bool writeJsonReport(const std::string& path,
                 << ", \"questName\": \"" << jsonEscape(turn.questName)
                 << "\", \"usedMemoryTool\": " << (turn.usedMemoryTool ? "true" : "false")
                 << ", \"toolQuery\": \"" << jsonEscape(turn.toolQuery)
-                << "\", \"affection\": " << turn.affection << "}";
+                << "\", \"facts\": [";
+            for (std::size_t k = 0; k < turn.facts.size(); ++k) {
+                if (k != 0) {
+                    out << ", ";
+                }
+                out << "\"" << jsonEscape(turn.facts[k]) << "\"";
+            }
+            out << "], \"affection\": " << turn.affection << "}";
         }
         out << "]}";
         if (i + 1 < results.size()) {

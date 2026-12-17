@@ -63,7 +63,7 @@ target_include_directories(lorebook PUBLIC ${CMAKE_SOURCE_DIR}/include)
 add_executable(stage8_lorebook_test tests/stage8_lorebook_test.cpp)
 target_link_libraries(stage8_lorebook_test PRIVATE lorebook)
 
-add_library(memory_bank STATIC src/MemoryBank.cpp)
+add_library(memory_bank STATIC src/MemoryBank.cpp src/MemoryFacts.cpp)
 target_include_directories(memory_bank PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(memory_bank PUBLIC tokenizer)
 
@@ -257,6 +257,9 @@ target_link_libraries(stage27_memory_context_test PRIVATE response_generator llm
 add_executable(stage28_memory_event_eval_test tests/stage28_memory_event_eval_test.cpp)
 target_link_libraries(stage28_memory_event_eval_test PRIVATE response_generator llm memory_bank intelligent_cache feature_flags knowledge_base game_context)
 
+add_executable(stage29_memory_facts_test tests/stage29_memory_facts_test.cpp)
+target_link_libraries(stage29_memory_facts_test PRIVATE memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -302,6 +305,7 @@ set(EDAI_TEST_TARGETS
     stage26_json_output_test
     stage27_memory_context_test
     stage28_memory_event_eval_test
+    stage29_memory_facts_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})
