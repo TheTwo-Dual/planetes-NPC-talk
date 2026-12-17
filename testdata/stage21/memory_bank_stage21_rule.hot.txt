@@ -1,0 +1,10 @@
+0.2|51||player|player: 第26轮闲聊天气和村口的苹果园收成
+0.2|52||assistant|assistant: 第26轮回了句好的，记得看着果园
+0.2|53||player|player: 第27轮闲聊天气和村口的苹果园收成
+0.2|54||assistant|assistant: 第27轮回了句好的，记得看着果园
+0.2|55||player|player: 第28轮闲聊天气和村口的苹果园收成
+0.2|56||assistant|assistant: 第28轮回了句好的，记得看着果园
+0.2|57||player|player: 第29轮闲聊天气和村口的苹果园收成
+0.2|58||assistant|assistant: 第29轮回了句好的，记得看着果园
+0.2|59||player|player: 第30轮闲聊天气和村口的苹果园收成
+0.2|60||assistant|assistant: 第30轮回了句好的，记得看着果园

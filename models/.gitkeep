@@ -1,0 +1,7 @@
+Place the GGUF model here:
+
+  qwen1_5-1_8b-chat-q4_k_m.gguf
+
+Default path in LlmConfig:
+
+  models/qwen1_5-1_8b-chat-q4_k_m.gguf

@@ -1,0 +1,10 @@
+0.2|13||player|player: 平静闲聊12
+0.2|14||player|player: 平静闲聊13
+0.2|15||player|player: 平静闲聊14
+0.2|16||player|player: 平静闲聊15
+0.2|17||player|player: 平静闲聊16
+0.2|18||player|player: 平静闲聊17
+0.2|19||player|player: 平静闲聊18
+0.2|20||player|player: 平静闲聊19
+0.2|21||player|player: 平静闲聊20
+0.2|22||player|player: 平静闲聊21

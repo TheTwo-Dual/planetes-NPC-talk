@@ -1,0 +1,397 @@
+================================================================================
+ EnhancedDialogueAI  节点一事件纪要
+ 文件：jieidian1.txt
+ 用途：按时间把「你发的提示词 → 我做的事 → 产出/输出」一一对应，便于复盘节点一。
+================================================================================
+
+说明
+  节点一不是单次对话。它覆盖：阶段 0–18 主体实现、Hello1.txt 说明书、
+  修复 17.1（Token 预算分区 + 工具调用强化）、以及本轮收尾。
+  下文分两块：
+    A. 节点一原始需求与落地结果（从工程约束/设计决策还原）
+    B. 本轮对话里你发出的提示词原文，与对应行动、输出
+
+
+================================================================================
+A. 节点一原始需求 → 落地结果（一一对应）
+================================================================================
+
+A.1 你要求的工程目标
+  提示词要点
+    做一个可脱离源码改代码的游戏内智能 NPC 对话后端 MVP（EnhancedDialogueAI）。
+    先可跑通，再按阶段补能力；节点一结束时要能让后人只靠说明书改结构/接口/存储。
+  我做的事
+    按单类 + 头文件拆模块，main.cpp 做依赖注入；Mock 默认、llama.cpp 可选。
+  产出
+    当前工作区 根目录工程：include/ src/ tests/ data/ CMakeLists.txt
+    可执行文件：build/edai（Mock 模式）
+
+
+A.2 强制技术约束
+  提示词要点
+    C++17 only（TDM-GCC 10.3 / GCC 12）；禁止 C++20。
+    头文件禁止 using namespace std;
+    禁止 cppjieba / Boost / SQLite / JSON 等第三方。
+    中文分词手写「单字 + 二元组」。
+    禁止空壳 return ""；失败必须打印具体原因到 stderr。
+    不改固定 10 步流水线顺序（stage18 为红线）。
+    token 估算一律 Tokenizer::tokenize(...).allTokens.size()。
+    云端强制 -DEDAI_ENABLE_LLAMA=OFF Mock；真推理留本地 Ultra 5 226V。
+  我做的事
+    CMake 锁 C++17；Tokenizer 手写 unigram/bigram；
+    LLM 失败走 warnFallback("[警告] ...")；工具 JSON 纯字符串扫描。
+  产出
+    include/Tokenizer.h + src/Tokenizer.cpp
+    include/ActionParser.h + src/ActionParser.cpp（无 JSON 库）
+    include/ILlmEngine.h / MockLlmEngine / LlamaCppEngine
+    CMakeLists.txt：option(EDAI_ENABLE_LLAMA OFF)
+
+
+A.3 阶段 0–18 主体功能
+  提示词要点（按阶段合并）
+    0  平台层（Win/Linux 控制台 UTF-8）
+    1  输入校验 + 分词
+    2  知识库检索
+    3  校验→分词→检索→模板 集成
+    4  ChatML Prompt + Mock LLM + 缓存
+    5  llama.cpp 可选后端（本环境内存不足，只保留接口）
+    6  用户档案 / 情绪 / 窗口记忆 / 缓存
+    7  混合记忆 + 流式
+    8  Persona + 世界书
+    9  MemoryBank + search_memory 工具
+    10 好感/状态 + add_item 工具 + 自动写回记忆
+    11 调试指令 + FeatureFlags
+    12 知识分层（世界 / 角色，角色权重 1.5x）
+    13 Persona 扩展字段
+    14–15 自我认知硬约束 + 对话意愿
+    16 记忆热/温/冷 + 认错人 + token 预算
+    17 GameContext（引擎注入时间/位置/状态，AI 无 tick）
+    18 安全守则（Prompt 软拒绝 + 黑名单硬拦截）+ 固定 10 步流水线
+  我做的事
+    每阶段补头文件/实现/测试，并保持流水线顺序不变：
+      1 输入验证  2 缓存  3 越狱检测  4 加载 Persona（含 GameContext）
+      5 知识库检索  6 记忆检索  7 Prompt 拼装  8 LLM 流式
+      9 工具拦截  10 写入 MemoryBank
+  产出
+    对应 include/*.h、src/*.cpp、tests/stage*_test.cpp
+    17.1 之前全量回归：total=29 failed=0
+
+
+A.4 关键产品规则（你拍板 → 代码行为）
+  提示词要点                          落地
+  ----------------------------------  ------------------------------------------
+  Cold 仅 AI 主动 search_memory 注入  MemoryBank::buildPromptInjection(includeCold)
+  Cold 压缩 ≤15 字                    compressColdSnippet / kColdCharLimit=15
+  好感默认 50，送礼 +10               Persona::applyUserInput
+  开战→战斗中；停手/休息/讲和→空闲     Persona 状态机
+  意愿每轮 -5；战斗/休息 -30；         applyTalkTurn / applyGameContext
+  愤怒/恐惧再 -20；≤0 拒绝交谈         TalkRefused
+  知识：world 全局，personas/<role>/   KnowledgeBase::loadWorld / loadPersonaKnowledge
+  角色层权重 1.5x                     scaledScore
+  热窗口 10 + 高权重额外 10；温上限 20 MemoryBank 常量
+  注入优先级 Cold/Warm 留额度再装 Hot  buildPromptInjection
+  前缀 记得：/隐约记得：/模糊印象：     certaintyPrefix
+  认错人：appearance 前导整数差 1–2    appearancesNear
+  安全黑名单硬拦截                     InputValidator::checkSecurity
+  命中回复「皱了皱眉」                 securityRefusal
+  LLM 默认 nPredict=256 nThreads=2     LlmConfig
+  nGpuLayers=0；nCtx 后改为 2048       见 A.6
+  MVP 先砍 Q-learning/监控/备份        未实现这些模块
+
+
+A.5 你要求的说明书（可脱离源码改代码）
+  提示词要点
+    写 Hello1.txt，13 节 A–M：构建/目录/数据流与 10 步/18 模块详解/
+    Prompt 精确顺序/存储格式与字段映射/调试指令/环境变量/How-To/约束/
+    测试清单/术语。
+  我做的事
+    按源码与测试断言写说明书，并在 17.1 后同步 E.14/E.15/E.16/F/J.5/L。
+  产出
+    当前工作区 /Hello1.txt
+
+
+A.6 修复 17.1：Token 预算分区 + 工具调用强化
+  提示词要点
+    nCtx 默认 512→2048；nCtx<64 回退 2048。
+    预算 A 方案：total=nCtx*0.75；
+      安全+身份 8% / Persona 13% / GameContext 4% / 世界书 9% /
+      知识库 11% / 记忆 13% / 滑动窗口 17% / 当前输入+生成 25%；
+      生成预留=nPredict 从「当前输入+生成」扣除。
+    各模块接口不变，PromptBuilder::fitToBudget 统一裁剪。
+    nCtx<1024 打印 [警告] nCtx 过小。
+    按需加载：世界书无命中不注入；纯闲聊只留 Persona+GameContext+记忆+安全。
+    模板回退禁止死循环拼接；有资料一句「（我暂时想不起来了）根据资料，…」；
+    无资料走 defaultReplies_；≤200 字；连续回退 100 次无重复子串。
+    新增 start_quest；GenerateResult 加 usedQuestTool/questName；
+    命中打印 [任务触发] 开始任务: X 并写 MemoryBank。
+    首尾双锚定：安全尾部前加「若当前对话需要调用工具，你必须只输出 JSON…」
+    nCtx>=2048 插入 few-shot（start_quest / search_memory / add_item）。
+    C++ 兜底：铁匠/锻造 + 制作动词 + 武器名词 → [拦截] 自动触发工具调用。
+    写 tests/stage25_token_budget_tool_test.cpp；更新 stage9/10/18；
+    Linux 构建 + 真实测试输出；至少一条手工 Mock 对话。
+    同步 Hello1.txt。
+  我做的事
+    见 B 节本轮对话（提示词原文 ↔ 行动 ↔ 输出）。
+  产出
+    include/PromptBuilder.h / src/PromptBuilder.cpp
+      Budget / TrimPolicy / computeBudget / estimateTokens / fitToBudget
+      lastPromptTokens / lastInputTokens
+    include/LlmConfig.h / src/LlmConfig.cpp（nCtx=2048）
+    include/ActionParser.h / src/ActionParser.cpp（parseStartQuest）
+    include/ResponseGenerator.h / src/ResponseGenerator.cpp
+      usedQuestTool / questName / applyStartQuest / tryAutoStartQuest
+      模板回退改写
+    tests/stage25_token_budget_tool_test.cpp
+    tests/stage10_state_tool_test.cpp 增 start_quest 断言
+    CMakeLists.txt 注册 stage25
+    data/personas/blacksmith.txt 补 occupation=铁匠
+    Hello1.txt 同步 E.14/E.15/E.16/F/J.5/L/B.5
+    全量回归 total=30 failed=0
+
+
+A.7 你要求但明确延后的事
+  提示词要点
+    收到「结束节点一」后再写 jiedian1.txt（你本轮指定文件名为 jieidian1.txt）。
+    真模型推理放到本地 Ultra 5 226V；云端 models/ 为空、内存不够。
+  落地
+    本文件即节点一收尾纪要。
+    真推理未在云端跑通（约 280Mi 可用、无 Swap）——符合原约束。
+
+
+================================================================================
+B. 本轮对话：你的提示词原文 → 我做的事 → 输出
+================================================================================
+
+--------------------------------------------------------------------------------
+B.1 提示词原文
+  What did we do so far?
+--------------------------------------------------------------------------------
+  我做的事
+    按当时进度做节点一现状盘点，不改代码。
+  输出（要点）
+    已完成：阶段 0–18、Hello1.txt、LlmConfig nCtx=2048、PromptBuilder.h 预算 API。
+    进行中：17.1 的 PromptBuilder.cpp / ActionParser / ResponseGenerator / stage25。
+    阻塞：云端真模型内存不够。
+    下一步：实现预算裁剪、start_quest、模板回退、C++ 兜底、测试与说明书同步。
+
+
+--------------------------------------------------------------------------------
+B.2 提示词原文
+  Continue if you have next steps, or stop and ask for clarification if you are
+  unsure how to proceed.
+  （随后两轮再次确认：继续执行刚才的任务）
+--------------------------------------------------------------------------------
+  我做的事（按提交顺序）
+    1) PromptBuilder.cpp 重写
+         computeBudget / estimateTokens / fitToBudget
+         按需加载、闲聊短路、双锚定、few-shot、分区裁剪、整段兜底
+    2) ActionParser：parseStartQuest（quest 写入 item）
+    3) ResponseGenerator
+         GenerateResult 加 usedQuestTool / questName
+         第 9 步接 applyStartQuest
+         tryAutoStartQuest C++ 兜底
+         模板回退改为单句资料 / defaultReplies_ / ≤200 字去重
+    4) 修复 Tokenizer::tokenize 非静态，estimateTokens 用局部 Tokenizer 对象
+    5) 工具回注：recalledMemories 非空且不是占位 "search_memory" 时直接注入
+    6) 更新 stage10_state_tool_test（start_quest 协议/解析/拦截）
+    7) 新建 stage25_token_budget_tool_test（预算/裁剪/双锚定/few-shot/
+         闲聊短路/start_quest/C++ 兜底/回退 100 次/超长输入）
+    8) CMakeLists 注册 stage25
+    9) 首次全量：stage12/13/14_15 失败
+         原因：Persona 被 13% 模块预算 DropFields 砍掉后段字段；
+               知识分 1 被「<2 不注入」丢掉。
+         修正：Persona/安全/GameContext 模块级 KeepAll，只在超 total 时全局兜底；
+               有命中即注入参考资料；全局收缩优先砍 few-shot/窗口/知识，后砍 Persona。
+    10) 同步 Hello1.txt E.14/E.15/E.16/F/J.5/L/B.5
+    11) blacksmith.txt 补 occupation=铁匠（兜底判定需要）
+    12) 手工 Mock 对话：超长输入裁剪 + start_quest 日志 + C++ 兜底日志
+
+  构建命令（真实执行）
+    cmake -B build -DEDAI_ENABLE_LLAMA=OFF
+    cmake --build build -j1
+    环境：cmake 3.25.1，g++ 12.2.0，Mem ~8GB 可用约 200–280Mi，无 Swap
+
+  输出 1 —— 编译曾失败（真实）
+    /workspace/src/PromptBuilder.cpp:76:48: error: cannot call member function
+    ‘Tokenizer::Result Tokenizer::tokenize(const std::string&) const’ without object
+    → 已改为 static const Tokenizer tokenizer; tokenizer.tokenize(text)
+
+  输出 2 —— 中间回归失败（真实，随后已修）
+    FAIL stage12_layered_kb_test  count=2   （参考资料标签被阈值丢掉）
+    FAIL stage13_persona_fields_test count=6 （背景/目标/顾虑/关系/禁忌/状态被裁）
+    FAIL stage14_15_self_awareness_test count=10（硬约束/意愿提示被裁）
+    → 改 KeepAll + 知识有命中即注入后复测 PASS
+
+  输出 3 —— 最终全量回归（真实）
+    PASS 全部 30 个 stage*_test
+    total=30 failed=0
+    清单：
+      stage0_platform_test
+      stage1_input_validator_test / stage1_tokenizer_test
+      stage2_knowledgebase_test
+      stage3_integration_test
+      stage4_prompt_test
+      stage6_cache_test / stage6_memory_test / stage6_profile_test /
+      stage6_prompt_integration_test / stage6_sentiment_test
+      stage7_hybrid_memory_test / stage7_memory_test / stage7_stream_test
+      stage8_lorebook_test / stage8_persona_lore_test / stage8_persona_test
+      stage9_memory_bank_test / stage9_memory_tool_test
+      stage10_auto_memory_test / stage10_state_tool_test
+      stage11_debug_flags_test
+      stage12_layered_kb_test
+      stage13_persona_fields_test
+      stage14_15_self_awareness_test
+      stage15_memory_hierarchy_test
+      stage16_memory_distortion_test
+      stage17_game_context_test
+      stage18_security_order_test
+      stage25_token_budget_tool_test
+
+  输出 4 —— stage25 关键日志（真实节选）
+    nCtx=2048 total=1536 security=122 persona=199 game=61 lore=138
+    knowledge=168 memory=199 window=261 input=128 generation=256
+    [警告] nCtx 过小（512），分区预算按比例缩放，建议 EDAI_N_CTX=2048。
+    [任务触发] 开始任务: 打造碎星剑
+    [拦截] 自动触发工具调用
+    模板回退：
+      有资料 → （我暂时想不起来了）根据资料，今天天气很好
+      无资料 → 这个问题我暂时没有相关资料。
+    huge inputTokens=127 budget.input=128
+    stage25 token budget tool: PASS
+
+  输出 5 —— 手工 Mock 对话（真实，工作区根目录跑）
+    ===== 手工 Mock：预算裁剪 =====
+    nCtx=2048 total=1536 inputBudget=128
+    rawInputChars=400 lastInputTokens=127 lastPromptTokens=1026
+    promptHasEllipsis=yes
+    ===== 手工 Mock：start_quest 触发 =====
+    [任务触发] 开始任务: 打造碎星剑
+    usedQuestTool=true questName=打造碎星剑
+    AI: 交给我吧。
+    ===== 手工 Mock：C++ 兜底自动触发 =====
+    [拦截] 自动触发工具调用
+    usedQuestTool=true questName=打造武器
+    AI: 炉子还热着，你说要打什么。
+
+  输出 6 —— 工具协议现已写入 System Prompt（stage4/9/10/18 真实 Prompt 均可见）
+    如果需要回忆旧事，请输出 {"action": "search_memory", "query": "关键词"}。
+    如果需要给当前对话对象物品，请输出 {"action": "add_item", "item": "物品名"}。
+    如果需要开启任务，请输出 {"action": "start_quest", "quest": "任务名"}。
+    若当前对话需要调用工具，你必须只输出 JSON，不要输出自然语言解释。
+    nCtx>=2048 时在 system 结束后插入 few-shot：
+      帮我打一把剑 → {"action": "start_quest", "quest": "打造剑"}
+      你还记得碎星剑吗 → {"action": "search_memory", "query": "碎星剑"}
+      把这把剑收下 → {"action": "add_item", "item": "铁剑"}
+
+
+--------------------------------------------------------------------------------
+B.3 提示词原文
+  总结节点一的事件，并写入工作区“jieidian1.txt”
+  内容包含这个阶段我发的提示词与你做的事以及输出一一对应
+--------------------------------------------------------------------------------
+  我做的事
+    根据节点一约束、阶段 0–18 成果、Hello1.txt、17.1 修复与本轮真实终端输出，
+    按「提示词 → 行动 → 输出」写成纪要。
+  产出
+    当前工作区 /jieidian1.txt   （本文件）
+
+
+================================================================================
+C. 节点一结束时的交付清单
+================================================================================
+
+说明书
+  当前工作区 /Hello1.txt          节点一完整工程说明书（A–M）
+  当前工作区 /jieidian1.txt       本纪要（提示词/行动/输出对照）
+
+核心代码（17.1 触及）
+  include/LlmConfig.h             nCtx 默认 2048
+  src/LlmConfig.cpp               nCtx<64 回退 2048
+  include/PromptBuilder.h         Budget / TrimPolicy / 估算与裁剪 API
+  src/PromptBuilder.cpp           分区拼装、闲聊短路、双锚定、few-shot
+  include/ActionParser.h          parseStartQuest
+  src/ActionParser.cpp            parseActionField 通用扫描
+  include/ResponseGenerator.h     usedQuestTool / questName / 兜底声明
+  src/ResponseGenerator.cpp       第 9 步工具 + 模板回退 + C++ 兜底
+  data/personas/blacksmith.txt    occupation=铁匠
+  CMakeLists.txt                  stage25 目标
+
+测试
+  tests/stage25_token_budget_tool_test.cpp
+  tests/stage10_state_tool_test.cpp（增 start_quest）
+  全量 30 项：total=30 failed=0
+
+未做（按原约束）
+  云端真 GGUF 推理（内存不够，models/ 空）
+  Q-learning / 监控 / 备份
+  改动 10 步流水线顺序（红线，未动）
+
+
+================================================================================
+D. 对照检查：原约束有没有漏
+================================================================================
+
+C++17 / 无第三方 / 手写分词 / 无空壳回退          满足
+10 步顺序未改，stage18 仍 PASS                    满足
+token 估算走 Tokenizer::tokenize().allTokens      满足
+nCtx 默认 2048，EDAI_N_CTX 建议 2048              满足
+预算分区 A 方案比例落地                            满足（Persona 模块级 KeepAll，超 total 才砍）
+start_quest + 双锚定 + few-shot + C++ 兜底        满足
+模板回退无死循环、有资料单句、无资料走默认          满足
+Hello1.txt 已同步 E.14/E.15/E.16/F/J.5/L          满足
+真实终端输出，未伪造                               满足
+手工 Mock 展示裁剪与工具日志                       满足
+真机 llama.cpp / 模型文件                          按原约定留本地，云端未跑
+
+
+================================================================================
+ E. 节点一之后：阶段 19–22（本轮实测）
+================================================================================
+
+E.1 阶段 22 动作描写（Emote）
+  提示词要点
+    Prompt 注入括号动作规则；C++ 分离动作/对话并按 [动作]/[对话] 打印；
+    MemoryBank 只存对话；/emote on|off；保住 stage9/10/17/19。
+  我做的事
+    补 tests/stage22_emote_test.cpp 的 #include <cstdlib>（setenv/unsetenv）。
+    cmake -B /workspace/build -DEDAI_ENABLE_LLAMA=OFF && cmake --build /workspace/build -j1
+    跑 ./stage22_emote_test 与回归红线，再全量 stage*_test + 17_2_two_stage_tool_test。
+  产出（真实终端，未伪造）
+    stage22 emote: PASS
+      样例：（擦了擦汗）这炉火太旺了，你稍微等等。
+      → [动作] 擦了擦汗 / [对话] 这炉火太旺了，你稍微等等。
+      记忆只存对话，不含动作/括号；/emote off 原样输出并原样入记忆。
+    回归红线 PASS：stage9_memory_bank_test / stage9_memory_tool_test /
+      stage10_auto_memory_test / stage10_state_tool_test /
+      stage17_game_context_test / stage19_auto_end_test
+    全量：total=35 pass=35 fail=0
+
+E.2 阶段 23 C++ 层性能优化
+  提示词要点
+    只做 5 项：传 const 引用、tokenize 缓存、倒排 unordered_map、
+    MemoryBank 保持打开落盘、超预算优先砍参考资料/世界书并打 [性能] 日志。
+  我做的事
+    扫描 include/src 传值签名并改 const 引用；PromptBuilder 缓存 estimateTokens；
+    KnowledgeBase 倒排改 unordered_map 并缓存同 query；MemoryBank 保持 ofstream append；
+    全局兜底裁剪顺序改为 lore → refs → window/history → 其他，人设最后砍。
+  产出（真实终端，未伪造）
+    stage23 perf: PASS
+      tokenize calls=1 cacheHits=1  first_us=464 cached_us=1
+      search 二次命中缓存 lookups 不变  first_us=17 cached_us=0
+      [性能] 本次 Prompt token=626，预算=1536，裁剪了 0 条。
+    全量：total=36 pass=36 fail=0
+
+E.3 阶段 22 触及文件
+  include/FeatureFlags.h / src/FeatureFlags.cpp     enableEmote + EDAI_DISABLE_EMOTE
+  include/PromptBuilder.h / src/PromptBuilder.cpp   emoteInstruction() 注入 system
+  include/ResponseGenerator.h / src/ResponseGenerator.cpp
+                                                    parseEmote / applyEmote；回写只存对话
+  include/DebugCommands.h / src/DebugCommands.cpp   /emote on|off
+  src/main.cpp                                      开 emote 时不流式，打印 displayText
+  tests/stage22_emote_test.cpp
+  CMakeLists.txt                                    stage22_emote_test 目标
+
+
+================================================================================
+ （节点一事件纪要完）
+================================================================================

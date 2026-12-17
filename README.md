@@ -1,2 +1,148 @@
-# planetes-NPC-talk
-A NPC talking for the text-based RPG "Planetes"
+# planetes-NPC-talk / EnhancedDialogueAI
+
+《Planetes》文字 RPG 的 NPC 对话后端。当前仓库是从早期原型复活后的可构建版本：
+C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引擎，方便在没有 GGUF
+模型的机器上跑通完整对话链路。
+
+## 现在能做什么
+
+- 10 步对话管线：输入校验 → 缓存 → 越狱检测 → 人设/意愿 → 意图工具 → Prompt 拼装 →
+  LLM 生成 → 工具拦截 → 自然收尾 → 记忆写回。
+- 分层知识库、世界书、短期窗口记忆、长期记忆库（hot/warm/cold）、LLM 摘要。
+- 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
+- **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
+- 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
+- 41 个 CTest 用例，Mock 模式下全绿。
+
+## 构建
+
+Linux / macOS：
+
+```bash
+cmake -B build_linux -DEDAI_ENABLE_LLAMA=OFF
+cmake --build build_linux -j4
+```
+
+Windows（MinGW / TDM-GCC）：
+
+```bash
+cmake -B build -DEDAI_ENABLE_LLAMA=OFF -G "MinGW Makefiles"
+cmake --build build -j1
+```
+
+需要真实 GGUF 推理时，把 llama.cpp 放到 `third_party/llama.cpp`，再打开：
+
+```bash
+cmake -B build_linux -DEDAI_ENABLE_LLAMA=ON
+cmake --build build_linux -j4
+```
+
+## 运行
+
+没有模型时，用 Mock 引擎直接跑 REPL：
+
+```bash
+EDAI_LLM_MOCK=1 ./build_linux/edai
+```
+
+有模型时：
+
+```bash
+EDAI_MODEL_PATH=models/qwen1_5-1_8b-chat-q4_k_m.gguf ./build_linux/edai
+```
+
+REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 传统自由文本”
+两种模式，默认开启。
+
+## LLM 输出契约
+
+角色阶段要求模型只输出一个 JSON 对象，不要 Markdown、解释或 JSON 以外的文字：
+
+```json
+{
+  "action": "擦了擦汗",
+  "dialogue": "这炉火太旺了，你稍等。",
+  "emotion": "平静",
+  "state": {
+    "npcState": "打铁中",
+    "weather": "晴"
+  }
+}
+```
+
+字段说明：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `action` | 否 | 动作/神态，建议 5 字以内；没有就空字符串 |
+| `dialogue` | 是 | 纯对话文本，不写括号动作，不嵌套 JSON |
+| `emotion` | 否 | 当前情绪，供上层使用 |
+| `state` | 否 | 只写本轮发生变化的游戏状态 |
+
+`state` 支持 `time`、`location`、`npcState`、`playerState`、`weather`、`event`，
+也接受对应中文键（`时间`、`地点`、`状态`、`玩家状态`、`天气`、`事件`）。
+
+解析与渲染在 `JsonReply` / `ResponseGenerator` 中完成：
+
+- 解析成功：`dialogue` 进入短期/长期记忆，`action + dialogue` 渲染成
+  `[动作] ... / [对话] ...`（或 `（动作）对话`），`state` 合并回 `GameContext`。
+- 解析失败：不丢弃模型输出，回退为自由文本清洗，保证对话不中断。
+- 支持 Markdown 的 json 代码围栏、前后解释文字、`\n`/`\"`/`\uXXXX` 转义。
+
+## 常用开关
+
+环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `EDAI_LLM_MOCK=1` | 使用 Mock 引擎，不需要 GGUF |
+| `EDAI_MODEL_PATH` | 主模型路径 |
+| `EDAI_PERSONA_PATH` | 启动人设文件，默认 `data/personas/mayor.txt` |
+| `EDAI_DISABLE_JSON_OUTPUT=1` | 关闭纯 JSON 输出，回到自由文本 |
+| `EDAI_DISABLE_EMOTE=1` | 关闭动作描写 |
+| `EDAI_ENABLE_BREVITY_HINT=1` | 打开简洁回答约束 |
+| `EDAI_DISABLE_CACHE=1` | 关闭回复缓存 |
+| `EDAI_DISABLE_MEMORY_BANK=1` | 关闭长期记忆库 |
+
+## 测试
+
+```bash
+ctest --test-dir build_linux --output-on-failure
+```
+
+也可以单独跑：
+
+```bash
+./build_linux/stage26_json_output_test
+```
+
+## 数据与存档
+
+- 人设静态配置：`data/personas/*.txt`，对话不会改写这些文件。
+- 人设运行时状态：`data/saves/<role>.state`，保存好感度、状态、对话意愿、情绪。
+- 长期记忆：`memory_bank_<role>.txt` / `.hot.txt` / `.warm.txt` / `.cold.txt`。
+- 回复缓存：`cache.dat`。
+- 玩家画像：`data/user_profile.txt`。
+
+以上运行时文件均已加入 `.gitignore`。
+
+## 目录
+
+```
+include/            公共头文件
+src/                实现（main.cpp 是 REPL 入口）
+tests/              41 个独立测试可执行文件
+data/               人设、知识库、世界书
+platform/           Linux / Windows 控制台适配
+third_party/        可选的 llama.cpp
+legacy/             早期原型说明，不参与默认构建
+```
+
+## 已知边界
+
+- 目前是单机 REPL/库形态，不是游戏服务器；接入游戏需要再包一层 IPC/HTTP/FFI。
+- JSON 契约靠 Prompt 约束，小模型仍可能输出非法 JSON；失败会回退自由文本。
+- `action` 的 5 字限制只写在 Prompt 里，C++ 侧不强行截断，避免破坏语义。
+- 旧的 `[动作]/[对话]` 文本协议仍保留为 `EDAI_DISABLE_JSON_OUTPUT=1` 的兼容模式。
+
+历史真机验证清单见 `VERIFY_LOCAL.md`。

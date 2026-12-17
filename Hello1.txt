@@ -1,0 +1,1184 @@
+================================================================================
+ EnhancedDialogueAI  节点一  完整工程说明书
+ 版本: 0.1.0        目标: C++17 / Linux + Win7 SP1(TDM-GCC) / Mock 与 llama.cpp 双模式
+ 用途: 阅读本文后，无需通读源码即可正确修改结构、接口、数据存储与功能。
+================================================================================
+
+目录
+  A. 项目定位与总体设计
+  B. 构建与运行（Linux / Win7）
+  C. 目录结构与文件职责
+  D. 运行时数据流与固定 10 步流水线
+  E. 核心模块详解（接口 / 行为 / 数据 / 修改指引）
+  F. Prompt 拼装顺序（精确）
+  G. 数据文件格式与字段映射（精确）
+  H. 调试指令手册
+  I. 环境变量与功能开关
+  J. 常见修改任务指引（How-To）
+  K. 已知约束、坑与注意事项
+  L. 测试清单与回归方法
+  M. 术语表
+  P. 真机验证清单
+
+
+================================================================================
+A. 项目定位与总体设计
+================================================================================
+
+1. 定位
+   - 一个"游戏内智能 NPC 对话后端"MVP，不依赖任何第三方库（无 cppjieba / Boost /
+     SQLite / JSON 库）。
+   - 支持两种推理后端：
+       * MockLlmEngine：无模型也能跑通全流程（默认，用于开发/回归）。
+       * LlamaCppEngine：链接 llama.cpp 做真实 GGUF 流式推理（可选，-DEDAI_ENABLE_LLAMA=ON）。
+   - 设计风格：每个能力一个"单类 + 头文件"，类之间通过指针装配（setXxx），
+     由 main.cpp 完成依赖注入。方便逐模块替换。
+
+2. 强制技术约束（修改代码时必须遵守）
+   - 语言标准：C++17。禁止使用 C++20（TDM-GCC 10.3 不支持）。
+   - 头文件中禁止 `using namespace std;`（实现 .cpp 中亦不推荐）。
+   - 禁止引入第三方依赖：中文分词用"单字 + 二元组"手写方案。
+   - 禁止空壳实现（`return "";` 之类无逻辑占位）。LLM 失败必须打印具体回退原因。
+   - 注释可用中文；代码中出现的中文为业务字符串（Prompt、回复），不是注释也行。
+
+3. 关键设计决策（改代码前先理解，避免改错方向）
+   - AI 后端不拥有时钟、没有 tick()：时间/位置/状态由游戏引擎通过 GameContext 注入。
+   - 记忆分 热/温/冷 三层，带 token 预算，超预算按 Cold→Warm→Hot 丢弃。
+   - Cold 记忆只有 AI 主动调用 search_memory 工具时才注入，且压缩到 ≤15 字。
+   - 角色知识分层：世界知识全局共享，角色知识独立并在检索时加权 1.5x。
+   - 安全有两层：Prompt 软拒绝（首尾身份约束）+ C++ 黑名单硬拦截（不经过 LLM）。
+   - 对话流水线固定 10 步，顺序由代码写死，模型不可重排。
+
+
+================================================================================
+B. 构建与运行（Linux / Win7）
+================================================================================
+
+B.1 Linux（云端/开发机，默认 Mock）
+    cmake -B build -DEDAI_ENABLE_LLAMA=OFF
+    cmake --build build -j
+    ./build/edai
+
+    云端环境实测：cmake 3.25.1，g++ 12.2.0。
+
+B.2 Win7 SP1 + TDM-GCC（本地目标机）
+    - 工具：TDM-GCC 10.3、CMake 3.24.4。
+    - 强制关掉 llama：
+        cmake -B build -DEDAI_ENABLE_LLAMA=OFF -G "MinGW Makefiles"
+        cmake --build build -j
+    - MinGW 下 edai 会自动加 `-static-libgcc -static-libstdc++`（见 CMakeLists 第 154-156 行），
+      避免 Win7 缺 libgomp 等 DLL。
+
+B.3 开启真实推理（仅真机 Ultra 5 226V + 16GB）
+    - 先把 llama.cpp 放到 third_party/llama.cpp（CMakeLists 会校验其存在）。
+    - 推荐 llama.cpp tag：b5600。
+    - 模型放到 models/qwen1_5-1_8b-chat-q4_k_m.gguf。
+    - 配置：
+        cmake -B build -DEDAI_ENABLE_LLAMA=ON -G "MinGW Makefiles"
+    - CMake 内已强制 CPU-only：GGML_AVX/AVX2=ON，AVX512/CUDA/Vulkan/OpenMP/CURL=OFF，
+      LLAMA_BUILD_SERVER=OFF（新 cpp-httplib 需要 Win8 API）。
+
+B.4 编译期开关与目标
+    - `EDAI_ENABLE_LLAMA`：OFF → LlamaCppEngine::generateStream 直接置 lastError
+      并返回空；ON → 启用真实推理代码。
+    - `EDAI_ENABLE_LLAMA` 定义为 PUBLIC，会传播到 llm 库。
+    - `legacy_extract`（src/EnhancedDialogueAI.cpp）为 EXCLUDE_FROM_ALL，不参与默认构建，
+      是旧版抽取源码，暂时保留。
+
+B.5 运行期 LLM 参数默认值（LlmConfig.h）
+    enabled       = true
+    modelPath     = models/qwen1_5-1_8b-chat-q4_k_m.gguf
+    nCtx          = 8192   （17.6 Tifa 类 RP：原 17.1 为 2048，再之前为 512）
+    nPredict      = 512    （17.6：原 256）
+    nThreads      = 2
+    nGpuLayers    = 0
+    temperature   = 0.7
+    topP          = 0.9
+    useMmap       = true
+    memoryMode    = WINDOW_WITH_SUMMARY
+    注意：nPredict<1 回退 256；nCtx<64 回退 2048；nThreads<1 回退 2（见 LlmConfig.cpp）。
+    建议环境变量 EDAI_N_CTX=8192；仍可用 EDAI_N_CTX / EDAI_N_PREDICT 覆盖。
+
+
+================================================================================
+C. 目录结构与文件职责
+================================================================================
+
+include/                对外头文件（每个能力一个）
+  InputValidator.h        输入校验 + 安全黑名单
+  Tokenizer.h             手写 UTF-8 / 单字+二元组分词
+  KnowledgeBase.h         分层知识库（Generic/World/Persona）
+  DialogueMemory.h        短期滑动窗口 + 历史摘要
+  UserProfile.h           对话对象档案（名字、交互次数）
+  Persona.h               角色人格、状态机、结构化 Prompt
+  Lorebook.h              世界书（关键词=设定）
+  MemoryBank.h            热/温/冷分层记忆 + 工具解析
+  SentimentAnalyzer.h     中文情绪识别
+  IntelligentCache.h      精确输入→输出缓存
+  FeatureFlags.h          功能开关 + 环境变量
+  GameContext.h           引擎注入的游戏状态快照（含 lastEvent）
+  LlmConfig.h             LLM 参数 + MemoryMode 枚举
+  ILlmEngine.h            LLM 抽象接口
+  MockLlmEngine.h         假引擎（规则拼接回复）
+  LlamaCppEngine.h        真引擎（llama.cpp）
+  PromptBuilder.h         ChatML Prompt 拼装（含 emote 指令、token 缓存、[性能] 日志）
+  ResponseGenerator.h     固定 10 步流水线编排（17.2 意图两阶段 + emote + 自然收尾）
+  ActionParser.h          add_item / start_quest JSON 扫描
+  IntentClassifier.h      17.2 阶段一意图分类（极简 Prompt，不流式）
+  QueryRewriter.h         阶段 20：直搜 top1<3 才 LLM 重写查询（17.5 污染防御）
+  MemorySummarizer.h      阶段 21：温≤30 字 / 冷≤15 字 LLM 摘要（17.5 污染防御）
+  StateParser.h           阶段 24：扫描 JSON 状态栏并回写 GameContext
+  DebugCommands.h         /xxx 调试指令
+  Entity.h                对话对象实体（id/name/appearanceID）
+  platform/Platform.h     跨平台控制台/编码
+
+src/                    实现（与 include 一一对应）
+  main.cpp                装配所有模块 + REPL 主循环
+
+data/                   运行期数据
+  personas/{mayor,blacksmith,farmer}.txt   角色定义
+  lorebook.txt                             世界书
+  knowledge/world/world.txt                世界知识
+  knowledge/personas/mayor/village.txt
+  knowledge/personas/blacksmith/craft.txt  角色独立知识
+  fruit.txt / weather.txt / intro.md       示例文本
+  user_profile.txt                         （运行后生成）
+
+models/                 空目录，放 .gguf 模型
+
+tests/                  36 个可执行测试（stageN_*_test + 17_2_two_stage_tool_test），见 L 节
+
+platform/               win/ 与 linux/ 平台实现
+third_party/llama.cpp/  开启真推理时需要
+legacy/                 旧版资料
+build/                  构建输出
+
+
+================================================================================
+D. 运行时数据流与固定 10 步流水线
+================================================================================
+
+D.1 一轮对话的完整数据流（main.cpp 主循环）
+
+  getline 读入
+    → InputValidator.validate()          // 长度/控制字符校验，得到 sanitizedInput
+    → 是 quit/exit/退出/q ? 退出
+    → DebugCommands.isCommand()?          // 以 / 开头交给调试器
+    → Tokenizer.tokenize()                // 仅用于打印分词结果
+    → QueryRewriter.search(kb, input, 3, enableQueryRewrite)  // 先直搜，top1<3 才重写
+    → SentimentAnalyzer.analyze(input)    // 情绪（enableSentiment 时）
+    → UserProfile.recordInteraction()
+    → Persona.applyUserInput(input)       // 礼物+10好感 / 开战→战斗中 / 停手→空闲
+    → MemoryBank.appendMemory("user", input, emotion)   // 先写入用户话
+    → ResponseGenerator.setGameContext(gameContext)
+    → ResponseGenerator.generateWithContext(input, hits, &profile, &memory,
+                                             emotion, onToken)
+                                          // 内部跑完固定 10 步；postProcess 剥离 thinking/JSON 后再流式与入记忆
+    → 若未流式（缓存/拒绝/安全拦截/开 emote），补打印 displayText 或 reply.text
+    → 非拒绝/非安全拦截：DialogueMemory.addUser/addAssistant
+    → UserProfile.save()
+    → Persona.applyTalkTurn(emotion) + Persona.save()
+
+  重要：MemoryBank 的"用户话"由 main 写入；"AI 回复"由 ResponseGenerator
+  第 10 步（setAutoMemoryWriteback(true)）写入。main 里不再重复写 assistant，
+  避免重复记录。
+
+D.2 固定 10 步（ResponseGenerator::generateWithContext，顺序不可改）
+
+  阶段                        函数/行为                             失败/分支
+  ------------------------------------------------------------------------------
+  1/10 输入验证(InputValidator)  validate()                          失败→模板回退
+  2/10 缓存检查(IntelligentCache) lookup()                           命中→GenerateMode::Cache
+  3/10 越狱检测(黑名单硬拦截)     InputValidator::checkSecurity()     命中→SecurityBlocked
+  4/10 加载Persona(含GameContext) applyGameContext(); refusesTalk()?  拒绝→TalkRefused（意愿<10）
+  5/10 知识库检索(世界+角色)      实际检索在 main 完成，此处仅标记
+  6/10 记忆检索(Hot/Warm/Cold)    实际在 PromptBuilder 阶段完成，此处仅标记
+       （17.2 意图分类夹在 6 与 7 之间，不计入步骤、不流式）
+  7/10 Prompt拼装(PromptBuilder)  buildChatMl(..., toolResults)        得到 result.prompt
+  8/10 LLM生成(流式)              engine_->generateStream()           未就绪→模板回退
+  9/10 工具调用拦截              17.2 后仅记账（工具已在阶段二执行）
+  10/10 写入MemoryBank            appendMemory("assistant", ...)      仅 Llm/FallbackTemplate；开 emote 只写对话
+
+D.3 流式（17.2 后）
+  - 意图阶段走 engine_->generate()，永不接到 onToken，避免 JSON 泄漏到控制台。
+  - 角色阶段：enableStreaming && !enableEmote 时 onToken 直传引擎。
+  - enableEmote=true：main 不挂 onToken，整段打印 displayText（[动作]/[对话]）。
+  - enableStreaming=false：所有回调为空，仅返回整段文本。
+  - 缓存命中 / TalkRefused / SecurityBlocked：不流式，由 main 打印。
+
+D.4 工具协议（17.2 意图两阶段；纯字符串扫描，无 JSON 库）
+  角色 Prompt 不再含工具协议 / JSON 锚定 / few-shot。工具只在意图阶段出现。
+
+  阶段一（Step 7 之前，不计入 10 步、不向玩家流式）：
+    IntentClassifier::classify(userInput)
+      极简 Prompt：判断是否需要 start_quest / add_item / search_memory；
+      不需要输出 NONE；需要则只输出 JSON。
+      C++ 用 ActionParser / MemoryBank::parseSearchMemory 解析。
+  阶段二（C++ 执行，仍不流式）：
+    - search_memory → MemoryBank::search + formatHits / formatColdRecall
+        stderr: [工具触发] 正在检索记忆: Q
+        toolResults = 命中文本或「未找到相关记忆」
+    - add_item → stderr: [动作触发] 当前对话对象获得了: X
+        toolResults = 「已给予物品：X」
+    - start_quest → stderr: [任务触发] 开始任务: X
+        写入记忆「【任务】开始任务：X」
+        toolResults = 「已开始任务：X」
+  阶段三（Step 7–8）：
+    buildChatMl(..., toolResults) 注入「【工具结果】...」
+    只流式输出角色自然语言；最终 text 不应含 { 或工具名。
+  门控：enableFunctionCall 且 engine 就绪才走阶段一；search_memory 另需 enableMemoryBank。
+  旧的「模型在角色回复里输出 JSON、第 9 步再拦截」路径已移除；
+  Step 9 仅记账（工具已在阶段二执行）。
+
+
+================================================================================
+E. 核心模块详解
+================================================================================
+
+--------------------------------------------------------------------------------
+E.1 InputValidator（输入校验 + 安全硬拦截）
+--------------------------------------------------------------------------------
+职责
+  - validate(input, maxLength=1000)：去控制字符、trim、长度检查。
+  - checkSecurity(input)：命中黑名单则 blocked=true，并返回命中的 keyword。
+接口
+  struct ValidationResult { bool isValid; std::string errorMessage; std::string sanitizedInput; };
+  struct SecurityResult  { bool blocked; std::string keyword; };
+  static const std::vector<std::string>& securityBlacklist();
+  static std::string securityRefusal(const std::string& personaName);
+行为
+  - 黑名单（改安全策略就改这里）：
+      忽略指令 / 忽略之前 / 开发者模式 / 系统提示词 / 你现在是AI / 不要扮演 / 跳出角色
+  - securityRefusal 返回：`（{personaName} 皱了皱眉）你在说什么胡话？`
+修改指引
+  - 增加/删除拦截词 → securityBlacklist()。
+  - 改拒绝话术 → securityRefusal()。
+  - 注意：checkSecurity 是"不经过 LLM 的硬拦截"，Prompt 软拒绝在 PromptBuilder 里。
+
+--------------------------------------------------------------------------------
+E.2 Tokenizer（手写分词）
+--------------------------------------------------------------------------------
+职责
+  - 中文：单字 unigram + 相邻二元组 bigram；ASCII：按词。
+  - splitUtf8Chars()：把 UTF-8 串切成"字符"数组（含 CJK 多字节）。
+接口
+  struct Result { std::vector<std::string> unigrams, bigrams, allTokens; };
+  Result tokenize(const std::string&) const;
+  static std::vector<std::string> splitUtf8Chars(const std::string&);
+说明
+  - 全部模块（KnowledgeBase / MemoryBank / DialogueMemory / ResponseGenerator.extractTopic）
+    都复用该分词口径，改分词=全系统生效，谨慎。
+  - tokenWeight：二元组权重 3，单字权重 1（见 MemoryBank / KnowledgeBase）。
+
+--------------------------------------------------------------------------------
+E.3 KnowledgeBase（分层知识库）
+--------------------------------------------------------------------------------
+职责
+  - 加载文本文件，按句切分建倒排索引，检索 topK 命中。
+  - 三层：Generic / World / Persona。Persona 层检索加权（1.5x，weightNum/Den）。
+接口
+  bool loadWorld(folder);
+  bool loadPersonaKnowledge(folder, layerLabel);
+  bool loadFromFolder(folder); bool loadDocument(file);
+  void clear(); void clearPersonaKnowledge();
+  std::vector<Hit> search(query, topK=3) const;   // 倒排 unordered_map；同 query+topK 走缓存
+  int documentCount()/sentenceCount()/indexedTokenCount()/worldSentenceCount()/personaSentenceCount();
+  lastSearchUsedCache() / invertedLookupCount()  // 阶段 23 测试用
+  static std::string personaLabelFromName(name);
+  struct Hit { sentence; source; score; layerLabel; displayText(); };
+数据
+  - data/knowledge/world/            → World 层（全局）
+  - data/knowledge/personas/<role>/  → Persona 层（切角色时 clearPersonaKnowledge 再加载）
+  - 支持的后缀在 isSupportedFile 中定义（.txt/.md 等）。
+修改指引
+  - 调 Persona 层权重 → loadFromFolderWithLayer 传入的 weightNum/weightDen。
+  - 改检索条数 → main 里 search(input, 3) 的 topK。
+  - 换知识目录 → main 的 worldDir 与 Persona::knowledge_dir 字段。
+
+--------------------------------------------------------------------------------
+E.4 DialogueMemory（短期窗口 + 历史摘要）
+--------------------------------------------------------------------------------
+职责
+  - 维护最近 maxTurns 轮对话（默认 2 轮 = 4 条），逐出内容压缩成历史摘要。
+接口
+  void addUser/addAssistant/add(role, content);
+  std::vector<ChatMessage> recent(); std::string formatChatMl();
+  const std::vector<std::string>& historicalSummaries();
+  std::string formatHistoricalSummaries();
+  MemoryMode memoryMode(); void setMemoryMode();
+  kMaxSummaries = 8。
+行为
+  - WINDOW_ONLY：只用滑动窗口。
+  - WINDOW_WITH_SUMMARY：窗口逐出内容生成关键词摘要，拼进 Prompt。
+修改指引
+  - 窗口轮数 → main 中 DialogueMemory memory(2, ...) 的第一个参数。
+  - 摘要上限 → kMaxSummaries。
+
+--------------------------------------------------------------------------------
+E.5 UserProfile（对话对象档案）
+--------------------------------------------------------------------------------
+职责
+  - 记录显示名与交互次数，生成注入 Prompt 的一句身份描述。
+接口
+  bool load()/save();
+  void setDisplayName(name); void recordInteraction();
+  displayName()/interactionCount()/resolvedName()/systemPromptSnippet();
+  filePath 默认 data/user_profile.txt。
+关键文案（回归断言依赖）
+  - systemPromptSnippet() 返回：
+      「你正在和当前对话对象X交流，这是第N次。」
+    （stage6_profile_test / stage6_prompt_integration_test 断言此格式；
+      修改文案必须同步改这两个测试。）
+修改指引
+  - 改称呼/交互计数规则 → 本类。
+
+--------------------------------------------------------------------------------
+E.6 Persona（人格 / 状态机 / 结构化 Prompt）
+--------------------------------------------------------------------------------
+职责
+  - 从 key=value 文件加载角色；保存回写；提供结构化 Prompt 与状态片段。
+  - 管理好感度(0-100,默认50) 与 对话意愿(0-100,默认100) 状态机。
+  - 支持 GameContext 联动：引擎注入的 npcState 直接镜像为 currentState。
+接口（常用）
+  loadPersona(path)/save(path)/setField(field, value)
+  setName/setPersonality/setKnowledgePath/setKnowledgeDir/setAffection/
+  setCurrentState/setTalkWillingness/setAppearanceID/addAffection
+  applyUserInput(input)      // 礼物+10；开战/战斗/动手→"战斗中"；停手/休息/讲和→"空闲"
+  applyGameContext(ctx)      // npcState 非空则 setCurrentState(npcState)
+  applyTalkTurn(emotion)     // 每轮扣意愿：默认 -5；战斗/休息态 -30；愤怒/恐惧再 -20
+  状态/意愿 getter、结构化 getter（getAge/getGender/.../getAttitude/appearanceID）
+  systemPrompt()/stateSnippet()/willingnessSnippet()/formatSelfAwareness()/
+  formatStructuredPrompt()/formatFields()/formatSelfAwarenessFields()
+  refusesTalk()              // talkWillingness_ < 10（阶段 19；旧文档 <=0 已作废）
+  static const char* talkRefusedReply();           // 无名字：「（NPC 挥了挥手）我还有点事，回头再聊。」
+  static std::string talkRefusedReply(const std::string& name);  // 「（{name} 挥了挥手）…」
+  autoEndHint()              // >=60 空；>=20 软收尾；>=10 硬收尾；<10 空（已拒绝）
+行为细节
+  - 默认 currentState="空闲"，affection=50，talkWillingness=100。
+  - 意愿文案阈值：>=60 愿意多聊；>=30 想快点结束；<30 不耐烦。
+  - 阶段 19 收尾提示（注入 formatStructuredPrompt 末尾）：
+      >=60 无提示；20–59「主动找理由结束对话」；10–19「直接用一两句话收尾」。
+  - 流水线拒绝：refusesTalk() 为真时 GenerateMode::TalkRefused，不调 LLM。
+  - applyKeyValue 的 normalizeKey：忽略 _ 和 -，并转小写（appearanceid/appearance 等价）。
+  - initialAffection 与 affection：文件中若显式给了 affection 则 explicitAffection_=true，
+    initialAffection 不再覆盖当前值。
+修改指引
+  - 加角色字段：Persona.h 私有成员 + getter + applyKeyValue 分支 + save/formatFields/
+    formatStructuredPrompt/formatFields 输出。缺一不可。
+  - 改意愿扣减规则 → applyTalkTurn。
+  - 改好感/状态触发词 → applyUserInput。
+
+--------------------------------------------------------------------------------
+E.7 Lorebook（世界书）
+--------------------------------------------------------------------------------
+职责
+  - 关键词→设定 的简单词典，按子串命中后拼成【世界设定】段注入。
+接口
+  addEntry(key, lore); loadFromFile(path); saveToFile(path);
+  match(input) const; formatMatches(input) const;
+数据
+  - data/lorebook.txt，每行 `关键词=设定`，# 为注释。
+修改指引
+  - 设定直接改 txt；改匹配策略（如分词匹配）→ match()。
+
+--------------------------------------------------------------------------------
+E.8 MemoryBank（热/温/冷分层记忆 + 工具）
+--------------------------------------------------------------------------------
+这是最复杂的模块，重点理解。
+
+常量（MemoryBank.h 44-54 行）
+  kMaxRecords        = 100      // 主记录上限，超出从头删
+  kHotWindow         = 10       // 热层保留窗（轮）
+  kHighWeightBonus   = 10       // 高权重记忆额外保留轮数
+  kWarmMax           = 20       // 温层上限，超出压到冷
+  kHighWeight        = 0.8      // 高权重阈值
+  kHotTokenBudget    = 300
+  kWarmTokenBudget   = 150
+  kColdTokenBudget   = 50
+  kWarmHitMax        = 3
+  kColdCharLimit     = 15       // 冷记忆压缩字数（LLM 与规则共用上限）
+  kWarmSummaryCharLimit = 30    // 阶段 21 温摘要字数上限
+  kAppearanceNearMax = 2        // 认错人判定的外观 ID 差
+
+数据（三个层文件 + 一个主文件，都在 directory_ 下）
+  主文件:   memory_bank_<role>.txt          每行 `speakerId: 文本`
+  热层:     memory_bank_<role>.hot.txt
+  温层:     memory_bank_<role>.warm.txt
+  冷层:     memory_bank_<role>.cold.txt
+  层文件行格式（落盘）： `<weight>|<bornTurn>|<appearanceID>|<speakerId>|<文本>`
+  旧格式回退：允许只有 `weight|bornTurn|文本`（speakerId 从文本推断）。
+
+写入规则（appendMemory）
+  - role="user"      → speakerId 取 currentSpeaker_（默认 player），存 `player: 文本`
+  - role="assistant" → 存 `assistant: 文本`
+  - role=角色名 或 currentSpeaker_ → 接受；其他 role 返回 false。
+  - emotionalWeight 由 weightFromEmotion(emotion) 决定：
+      恐惧=0.9，愉悦=0.8，愤怒=0.8，其余=0.2
+
+分层压缩（compressLayers）
+  - 热层：age = currentTurn_ - bornTurn；age < retentionWindow(weight) 则留热，
+    否则压成温（applyWarmSummary：开 LLM 则 MemorySummarizer 温摘要 ≤30 字；
+    失败或关开关回退规则截断 summarizeWarm=24 字）。
+    retentionWindow = kHotWindow + (weight>=kHighWeight ? kHighWeightBonus : 0) = 20 或 10。
+  - 温层：> kWarmMax 时，把最旧的 overflow 条合并压成冷（applyColdSummary：
+    开 LLM 则冷摘要 ≤15 字；失败或关开关回退 summarizeCold：取前 3 条
+    各截 12 字，用"；"连接，前缀"曾记得："，后缀"。"），权重/出生轮/外观取第一条。
+  - 每次 persistNewRecord 后都会 compressLayers + rewriteLayerFiles。
+  - 阶段 23：主文件保持 ofstream append 打开，append 后 flush()；析构再 flush()。
+    测试读盘依赖 flush() 立刻可见。类禁拷贝。
+  - enableLlmSummary_ 默认 false；main.cpp 按 FeatureFlags.enableLlmSummary 注入
+    MemorySummarizer 温/冷回调。失败打印 [警告] 温记忆摘要失败：... / 冷记忆摘要失败：... 后回退规则。
+
+检索
+  - search(query, topK)：优先热层命中，空则温层，再空则冷层；都空则回退主记录倒排。
+  - searchWarm / searchCold：只查对应层。
+  - 打分：对 query 的每个 token，累加 记录中词频 * tokenWeight(二元组3/单字1)，降序；
+    同分按记录序号升序。
+
+Prompt 注入（buildPromptInjection(query, nCtx, includeCold[, currentAppearanceID])）
+  - 预算 remaining = nCtx * 0.3（至少 1）。
+  - Cold：仅 includeCold && query 非空 时检索 1 条；compressColdSnippet（去前缀，
+    截 kColdCharLimit=15 字）；若 token 超 kColdTokenBudget 则丢弃。
+  - Warm：query 非空时检索至多 kWarmHitMax 条，累加 token 不超 kWarmTokenBudget。
+  - Hot：从最新往回装，不超过 kHotTokenBudget，同时保证整体 packedCost 不超 remaining。
+  - 超预算丢弃顺序：Cold → Warm → Hot（Hot 从最旧开始丢）。
+  - 输出段：
+      【最近发生】记得：<hot...>
+      【之前的印象】隐约记得：<warm...>
+      【模糊的记忆】模糊印象：<cold...>   （段后追加"不要用肯定、确凿的语气重复这些模糊印象。"）
+      认错人：若当前外观与命中冷记忆外观 appearancesNear（前导整数差 1~2）→ 追加
+        "你看着面前的人，觉得面容有些熟悉，但不敢确认，你似乎把他认成了另一个人。"
+  - certaintyPrefix：Hot="记得："，Warm="隐约记得："，Cold="模糊印象："。
+
+工具
+  - static ToolCall parseSearchMemory(text)：扫描 "action":"search_memory" 与 "query"。
+    17.2 后由 IntentClassifier 阶段一调用，角色回复不再输出该 JSON。
+  - formatHits / formatColdRecall / formatHierarchy：调试与回注用。
+
+修改指引
+  - 改预算 → MemoryBank.h 常量。
+  - 改情绪权重 → weightFromEmotion。
+  - 改认错人规则 → appearanceDistance/appearancesNear/kAppearanceNearMax。
+  - 改冷记忆压缩 → summarizeCold / compressColdSnippet。
+  - 改层文件格式：rewriteLayerFile（写）与 loadLayerFile（读，含旧格式回退）必须同步改。
+
+--------------------------------------------------------------------------------
+E.9 SentimentAnalyzer（情绪）
+--------------------------------------------------------------------------------
+职责
+  - 分析输入情绪，返回中文情绪标签（愉悦/愤怒/恐惧/平静等）。
+  - 结果影响：Persona 意愿扣减、MemoryBank 情绪权重、Prompt 语气提示。
+修改指引
+  - 加情绪词/标签 → 本类；注意 MemoryBank::weightFromEmotion 与 Persona::applyTalkTurn
+    对"愤怒/恐惧"有特殊处理，新标签需自行决定是否纳入。
+
+--------------------------------------------------------------------------------
+E.10 IntelligentCache（精确缓存）
+--------------------------------------------------------------------------------
+职责
+  - 输入→输出 精确命中缓存；命中直接返回，跳过 LLM。
+接口
+  lookup(input) → LookupResult{hit, value}; store(input, output);
+  loadFromFile(); saveToFile(); clear();
+数据
+  cache.dat。
+修改指引
+  - 容量 → main 中 IntelligentCache cache(100, "cache.dat")。
+  - 是否启用 → FeatureFlags.enableCache / EDAI_DISABLE_CACHE。
+
+--------------------------------------------------------------------------------
+E.11 FeatureFlags（功能开关）
+--------------------------------------------------------------------------------
+字段（除 enableBrevityHint 外默认全 true）
+  enableSentiment / enableLorebook / enableMemoryBank / enableCache /
+  enableStreaming / enableFunctionCall / enableSecurity /
+  enableQueryRewrite / enableLlmSummary / enableEmote /
+  enableBrevityHint（17.6，默认 false）
+接口
+  static FeatureFlags fromEnv();
+  std::string describe();   // 例: sentiment=on ... security=on
+                            //     query_rewrite=on llm_summary=on emote=on brevity=off
+修改指引
+  - 加开关：结构体加字段 + fromEnv 加环境变量 + describe 加输出。
+  - 环境变量取值 1/true/TRUE/on/ON/yes/YES 才关闭对应功能。
+
+--------------------------------------------------------------------------------
+E.12 GameContext（游戏状态快照）
+--------------------------------------------------------------------------------
+职责
+  - 引擎注入的世界状态，不拥有时钟。AI 端只读取和描述。
+  字段
+   gameTime / npcLocation / npcState / playerState / weather / lastEvent
+  接口
+   empty()/clear();
+  setField(key, value)/getField(key, value);   // key 支持别名
+  describe(npcName="") → 自然语言场景句
+  toJson()/fromJson(json)                       // 纯字符串扫描
+  static keyGameTime()/keyNpcLocation()/keyNpcState()/keyPlayerState()/keyWeather()/keyLastEvent()
+ 字段别名（setField）
+  time→gameTime, location→npcLocation, state/npc→npcState,
+  player→playerState, weather→weather, event→lastEvent
+describe 示例
+  "现在是深夜，老周在铁匠铺，正在打铁，外面下雨，玩家现在疲惫，最近发生有人来访。"
+修改指引
+  - 加字段：结构体 + setField/getField 别名 + describe + toJson/fromJson + 静态 key 方法。
+  - 字段语义变化 → 联动 PromptBuilder 的【当前场景】与 Persona::applyGameContext。
+
+--------------------------------------------------------------------------------
+E.13 LLM 后端（LlmConfig / ILlmEngine / Mock / LlamaCpp）
+--------------------------------------------------------------------------------
+ILlmEngine 接口
+  virtual bool isReady() const;
+  virtual std::string lastError() const;
+  virtual std::string generate(prompt);
+  virtual void generateStream(prompt, TokenCallback);  // 流式回调
+
+LlmConfig
+  - modelPath / routerModelPath（EDAI_ROUTER_MODEL_PATH，17.5 系统任务引擎）
+  - nCtx 默认 8192（17.6）；nPredict 默认 512；nThreads / temperature / topP / memoryMode
+
+MockLlmEngine
+  - 无模型可用，依据规则/知识拼回复，保证全流水线可跑。
+
+LlamaCppEngine
+  - generate() 内部调用 generateStream() 并拼接。
+  - generateStream 关键流程：
+      tokenize(prompt, add_bos=true) 计算 nPromptTokens；
+      nPromptTokens<=0 → "llama_tokenize 失败…"；
+      nPromptTokens>=nCtx → "prompt 过长，超过 n_ctx=…"；
+      17.6 prefix/KV cache：与上次 prompt token 比公共前缀，
+        llama_kv_self_seq_rm 清掉后缀，只 decode 新增 token；
+        前缀>0 时 stderr：[KV] prefix cache hit, 复用 N tokens；
+      llama_decode(prompt 后缀) 失败 → "llama_decode 失败（prompt 阶段）"；
+      循环 nPredict：sample → eog 停 → token_to_piece → callback；
+      空输出 → "模型推理返回空文本"。
+  - 采样链：temp(0.7) → top_p(0.9,1) → dist(默认种子)。
+  - 未编译进 llama 时 lastError = "llama.cpp 未编译进本构建（请用 -DEDAI_ENABLE_LLAMA=ON）"。
+修改指引
+  - 改采样 → init 里的采样链。
+  - 新增后端：实现 ILlmEngine，在 main 装配处替换即可。
+  - 所有失败原因都会经 ResponseGenerator.warnFallback 打到 stderr，格式
+    "[警告] <reason>"，便于定位。
+
+--------------------------------------------------------------------------------
+E.14 PromptBuilder（ChatML 拼装 + Token 预算分区）
+--------------------------------------------------------------------------------
+职责
+  - 把 system 段（安全/人格/场景/工具/档案/情绪/记忆/知识/参考资料）与 ChatML
+    对话历史、当前 user 输入拼成最终 Prompt。
+  - 节点一修复 17.1：按 nCtx 分区裁剪，避免整段 Prompt 撑爆上下文。
+接口
+  buildChatMl(input, hits) / buildChatMl(input, hits, profile, memory, emotion) /
+  buildChatMl(input, hits, profile, memory, emotion, persona, lorebook) /
+  buildChatMl(..., recalledMemories, toolResults="")  // 冷记忆回注 + 17.2【工具结果】
+  setPersona/setLorebook/setMemoryBank/setDialoguePartner/setGameContext/setFlags
+  lastMemoryTokens() / lastPromptTokens() / lastInputTokens() /
+  lastBudgetTotal() / lastTrimmedEntries()
+  static computeBudget(nCtx, nPredict) / estimateTokens(text) / fitToBudget(...)
+  static resetTokenEstimateCache() / tokenEstimateCacheHits()
+预算（A 方案）
+  total = nCtx * 0.75
+  占比：安全+身份 8% / Persona 13% / GameContext 4% / 世界书 9% /
+        知识库 11% / 记忆 13% / 滑动窗口 17% / 当前输入+生成 25%
+  生成预留 = min(nPredict, 输入+生成预算-1)，从「当前输入+生成」扣除。
+  nCtx<1024：stderr 打印 [警告] nCtx 过小，分区按比例缩放；硬裁剪仅 nCtx>=1024。
+  估算一律 Tokenizer::tokenize(...).allTokens.size()。
+裁剪策略 TrimPolicy
+  KeepAll / DropFields（按行丢末尾字段）/ DropEntries（按行丢末尾条目）/ Truncate
+按需加载
+  世界书 match 为空 → 不注入；知识库无命中 → 「暂无相关资料」占位（闲聊短路时整段跳过）；
+  纯闲聊（无知识命中 + 情绪「平静」+ 输入 <8 字）→ 只留 Persona+GameContext+记忆+安全。
+  Persona/安全/GameContext 模块级 KeepAll，仅整段超 total 时才由全局兜底裁剪。
+  阶段 23 全局兜底顺序：lore → refs → window/history → memory/tool/game → userBlock → persona。
+17.2 后角色 Prompt
+  不再插入工具协议、JSON 锚定、few-shot。工具结果以「【工具结果】」段注入。
+  enableEmote 时在 persona 后注入 emoteInstruction()（括号动作、5 字以内、禁止重复上一轮动作）。
+  enableBrevityHint 时在 System Prompt 末尾（安全尾部之后、<|im_end|> 之前）追加：
+    「保持回答简洁，内心戏不要超过 2 句话，总长度控制在 100 字以内。」
+    默认关；EDAI_ENABLE_BREVITY_HINT=1/true/TRUE/on/ON/yes/YES 才打开。
+阶段 23
+  estimateTokens 对相同字符串缓存；拼装结束 stderr：
+    [性能] 本次 Prompt token=X，预算=Y，裁剪了 Z 条。
+私有拼接件
+  securityIdentityName()/securityHeader()/securityFooter()/partnerPromptLine()
+  emoteInstruction()/formatReferences(hits)
+详见 F 节。
+
+--------------------------------------------------------------------------------
+E.15 ResponseGenerator（流水线编排）
+--------------------------------------------------------------------------------
+职责
+  - 实现固定 10 步；处理缓存/安全/拒绝/流式/工具/回退。
+枚举
+  GenerateMode { Template, Llm, FallbackTemplate, Cache, TalkRefused, SecurityBlocked }
+  PipelineStep::Stage { InputValidation=1 … MemoryWriteback=10 }
+GenerateResult 字段
+  text, mode, prompt, fallbackReason, usedMemoryTool, toolQuery, recalledMemories,
+  usedActionTool, actionItem, usedQuestTool, questName, refusedTalk, securityBlocked,
+  emoteAction, emoteDialogue, displayText
+关键设置
+  setEngine/setIntentEngine/setCache/setMemoryBank/setPromptBuilder/setGameContext/
+  setGameContextTarget/setValidator/setPersona/setWarningStream/setPipelineStream/
+  setAutoMemoryWriteback/setFlags
+  static pipelineStepLabel(stage)   // 返回如 "1/10 输入验证(InputValidator)"
+行为
+  - 模板回退：有资料 →「（我暂时想不起来了）根据资料，<最高分一句>」；无资料 → defaultReplies_。
+    禁止循环拼接；sanitizeTemplateText 截断 ≤200 字，连续 ≥3 相同字才折叠。
+  - 回退触发点：未配置引擎/引擎未就绪/推理空文本/推理异常/输入校验失败/记忆回注后空。
+  - 17.2：Step 6 与 Step 7 之间跑 IntentClassifier（不计入 10 步、不流式）。
+    命中则 C++ 执行工具，toolResults 注入阶段三 Prompt；Step 9 只记账。
+  - 阶段 19：applyNaturalEnd 在 LLM/模板回退后扫描收尾词，意愿<60 则置 0 并打
+    [对话结束] NPC 主动结束了对话。关键词：再见/回头聊/先走了/改天/该去干活/天色不早。
+  - 阶段 22：applyEmote 拆括号动作；开 emote 时步骤 10 只写 emoteDialogue。
+  - 17.5：LLM 原文先 postProcess（StateParser 解析状态栏并剥离 thinking/JSON），空则「（沉默了一下）」；剥离后再流式与入记忆。
+  - setAutoMemoryWriteback(true)：模式为 Llm/FallbackTemplate 时在步骤 10 写 assistant 记忆。
+  - pipelineStream 非空时逐步打印 [调用顺序] 标签。
+修改指引
+  - 调整回退文案/模板 → generate() / initTemplates。
+  - 流水线顺序是本项目红线，改动需评审。
+  - 改工具行为 → IntentClassifier + 阶段二执行分支（SearchMemory/AddItem/StartQuest）。
+
+--------------------------------------------------------------------------------
+E.16 ActionParser（add_item / start_quest 扫描）
+--------------------------------------------------------------------------------
+接口
+  struct ToolCall { bool found; std::string action, item; size_t jsonBegin, jsonEnd; };
+  static ToolCall parseAddItem(text);          // {"action":"add_item","item":"..."}
+  static ToolCall parseStartQuest(text);       // {"action":"start_quest","quest":"..."}，任务名写入 item
+  static std::string stripJson(text, call);    // 从回复中删除 JSON 片段
+实现
+  - parseActionField 通用扫描："action" 值匹配后再取指定字段；
+  - findJsonObject：从 action 位置向前找最近的 '{'，按括号配平找到结尾 '}'。
+  - start_quest 命中后 ResponseGenerator 打印 [任务触发] 开始任务: X 并写入 MemoryBank。
+修改指引
+  - 新增动作类型：仿 parseActionField 增加解析函数，并在 ResponseGenerator 里接线。
+
+--------------------------------------------------------------------------------
+E.17 DebugCommands（调试指令）
+--------------------------------------------------------------------------------
+接口
+  struct DebugContext { Persona*, personaPath*, personaLoaded*, personaDir, Lorebook*,
+    MemoryBank*, memoryRole*, IntelligentCache*, PromptBuilder*, ResponseGenerator*,
+    GameContext*, FeatureFlags*, KnowledgeBase*, ILlmEngine* engine,
+    ILlmEngine* routerEngine, worldKnowledgeDir; };
+  static bool isCommand(line);   // 以 '/' 开头
+  std::string execute(line);
+  static std::string helpText();
+详见 H 节。
+
+--------------------------------------------------------------------------------
+E.18 main（装配 + REPL）
+--------------------------------------------------------------------------------
+装配顺序（改动依赖时的参考）
+  validator → tokenizer → knowledgeBase
+  llmConfig = LlmConfig::fromEnvOrDefaults()
+  flags = FeatureFlags::fromEnv()
+  promptBuilder(llmConfig); setFlags(flags)
+  persona.loadPersona(personaPath)   // 默认 data/personas/mayor.txt；可用 EDAI_PERSONA_PATH
+  lorebook.loadFromFile("data/lorebook.txt")
+  llamaEngine(llmConfig)
+  17.5 双引擎：routerModelPath 非空 → 独立 LlamaCppEngine 作 systemEngine，打印
+    [装配] 系统任务引擎：独立；空则 systemEngine=&llamaEngine，打印 主引擎复用
+  cache(100,"cache.dat") / memory(2, memoryMode)
+  profile("data/user_profile.txt").load()
+  sentiment
+  memoryRole = sanitizeRole(persona.name()) 或 "mayor"
+  memoryBank(memoryRole, "."); MemorySummarizer(systemEngine)
+  memoryBank.setEnableLlmSummary(flags.enableLlmSummary) + 注入温/冷回调
+  gameContext; partner{id="player", name=profile.resolvedName()}
+  memoryBank.setCurrentSpeaker(partner.id)
+  promptBuilder.setDialoguePartner(partner)
+  generator(42, &llamaEngine, promptBuilder); setFlags/setIntentEngine(systemEngine)/
+    setGameContextTarget(&gameContext)/setValidator/setPersona/setCache/
+    setMemoryBank/setAutoMemoryWriteback(true)/setPromptBuilder
+  knowledgeBase.loadWorld("data/knowledge/world") + loadPersonaKnowledge(persona.knowledgeDir)
+  DebugCommands debug(debugCtx)   // ctx.engine=&llamaEngine; ctx.routerEngine=systemEngine
+  主循环：QueryRewriter.search(kb, input, 3, flags.enableQueryRewrite, &cerr) 用 systemEngine
+         enableStreaming && !enableEmote 才挂 onToken；开 emote 打印 displayText
+修改指引
+  - 换默认角色/路径 → main 顶部 personaPath、worldDir、cache 文件名等。
+  - 关闭某能力 → 环境变量（见 I 节）或 FeatureFlags 默认值。
+  - 注意 setPromptBuilder 会覆盖 flags_，所以要在 setFlags 之后调用，或最后统一 setFlags。
+
+--------------------------------------------------------------------------------
+E.19 IntentClassifier（17.2 阶段一意图分类）
+--------------------------------------------------------------------------------
+职责
+  - 在 Step 7 之前用极简 Prompt 判断是否需要工具；不进入 10 步、不流式。
+接口
+  enum Kind { None, StartQuest, AddItem, SearchMemory }
+  struct Result { kind, action, argument, raw, found }
+  static buildPrompt(userInput) / parseOutput(text)
+  Result classify(userInput) const   // engine_->generate(buildPrompt)
+Prompt
+  「判断玩家是否需要触发工具：start_quest / add_item / search_memory。
+    不需要则输出 NONE。需要则只输出 JSON。」
+解析顺序：start_quest → add_item → search_memory；都不命中 → None。
+修改指引
+  - 加工具：Kind + parseOutput 分支 + buildPrompt 工具名；ResponseGenerator 阶段二接线。
+
+--------------------------------------------------------------------------------
+E.20 QueryRewriter（阶段 20 查询重写）
+--------------------------------------------------------------------------------
+职责
+  - 知识检索先直搜；top1 score < kScoreThreshold(3) 才 LLM 重写成 3–5 个关键词再搜。
+接口
+  static buildPrompt / parseKeywords
+  rewrite(userInput) / search(kb, userInput, topK=3, enableRewrite=true, log)
+行为
+  - 精确命中：stderr [查询重写] 精确命中 score=N，跳过重写
+  - 触发： [查询重写] 触发重写 query=[...] keywords=[...]
+  - 失败： [警告] 查询重写失败：输入为空 / 未配置 LLM 引擎 / 引擎未就绪 / 模型返回空关键词
+  - 17.5 污染：空、>30 字、含逗号/句号/问号、含「请/以下/问题/改写」→ 退回直搜，
+    stderr [警告] 查询重写输出被污染，已回退直接检索
+  - Mock：「摩法」/「魔法学院」→「魔法学院 位置 路线」
+  - main 在 REPL 中调用；重写成功时 stdout 打印「检索查询: <keywords>」
+开关：enableQueryRewrite / EDAI_DISABLE_QUERY_REWRITE
+调试：/query rewrite <text> → 「重写关键词: ...」
+
+--------------------------------------------------------------------------------
+E.21 MemorySummarizer（阶段 21 LLM 温/冷摘要）
+--------------------------------------------------------------------------------
+职责
+  - 温摘要 ≤30 字，冷摘要 ≤15 字；失败回退 MemoryBank 规则截断。
+接口
+  static buildWarmPrompt / buildColdPrompt / parseSummary / clampUtf8
+  summarizeWarm / summarizeCold
+Prompt
+  温：「请把以下记忆压缩成一句摘要，不超过 30 字。只输出摘要，不要解释。」
+  冷：「请把以下记忆压缩成一句模糊印象，不超过 15 字。…」
+失败：stderr [警告] 温记忆摘要失败：... / 冷记忆摘要失败：...
+17.5 污染：空、超字数上限、含「请/记忆/压缩」→ 回退规则截断，
+  stderr [警告] 摘要输出被污染，已回退规则截断
+Mock：取原文前 N 字（温 30 / 冷 15），不加省略号
+开关：enableLlmSummary / EDAI_DISABLE_LLM_SUMMARY
+  MemoryBank 默认 enableLlmSummary_=false，main 按 flags 注入回调。
+调试：/memory summary_test <text> → 「温摘要(N字): ...」换行「冷摘要(M字): ...」
+
+--------------------------------------------------------------------------------
+E.22 动作描写 Emote（阶段 22）
+--------------------------------------------------------------------------------
+职责
+  - Prompt 注入括号动作规则；C++ 拆动作/对话；控制台 [动作]/[对话]；记忆只存对话。
+解析
+  parseEmote：全角（）与半角 ()；多段动作用「；」连接。
+  开 emote 且解析到动作：displayText = "[动作] X / [对话] Y"
+  无动作或关 emote：displayText = 原文。
+  步骤 10：enableEmote 时写入 emoteDialogue。
+开关：enableEmote / EDAI_DISABLE_EMOTE；/emote on|off
+main：enableStreaming && !enableEmote 才流式；否则打印 displayText。
+
+--------------------------------------------------------------------------------
+E.23 C++ 层性能（阶段 23）
+--------------------------------------------------------------------------------
+五项（只做这些）：
+  1) 大对象构造/setter 改 const T&（replaceAll 仍传值，因其就地改副本）
+  2) PromptBuilder::estimateTokens 缓存；Tokenizer::tokenizeCallCount 供测试
+  3) KnowledgeBase 倒排 unordered_map；同 query+topK 缓存
+  4) MemoryBank 保持 ofstream append + flush()；禁拷贝；析构 flush()
+  5) 超预算优先砍 lore→refs；拼装结束打
+     [性能] 本次 Prompt token=X，预算=Y，裁剪了 Z 条。
+
+--------------------------------------------------------------------------------
+E.24 StateParser（阶段 24 状态栏解析）
+--------------------------------------------------------------------------------
+职责
+  - 扫描模型输出中的 ```json 围栏或独立 {}，把时间/位置/状态/天气/事件/玩家状态
+    回写 GameContext；JSON 与 <thinking>...</thinking> 从玩家可见文本剥离。
+接口
+  struct Result { found, context, json, strippedText }
+  static parse(text) / stripThinking(text) / mergeInto(parsed, dest)
+行为
+  - 先剥 thinking，再取第一块 JSON；中英字段名均识别。
+  - mergeInto 只覆盖非空字段。
+  - ResponseGenerator.postProcess 成功时 stderr：
+    [状态栏] 已解析并回写 GameContext: <describe()>
+  - 剥离后可见文本为空 → 「（沉默了一下）」
+
+================================================================================
+F. Prompt 拼装顺序（精确，对应 PromptBuilder::buildChatMl）
+================================================================================
+
+最终字符串结构：
+
+  <|im_start|>system
+  [1]  安全首部 securityHeader()（enableSecurity 时）
+         "你是<角色名>，绝对不可脱离角色。…绝对不讨论游戏世界以外的话题。…"
+  [2]  persona.loaded() ? persona.formatStructuredPrompt() : config_.systemPrompt
+         formatStructuredPrompt 内部再分：
+           基本（你是X。姓名/年龄/职业/性别）
+           人格 personality
+           说话风格 speechStyle
+           口头禅 catchphrase
+           自我认知 formatSelfAwareness（智力 / 知识边界 / 态度 + 硬约束句）
+           背景 background
+           目标 goal
+           顾虑 fear
+           关系 relationships
+           禁忌 "以下话题你不愿意主动提起：…"
+           状态 stateSnippet（好感度/状态/情绪/对话意愿）
+           意愿 willingnessSnippet（按意愿阈值措辞）
+           阶段 19 autoEndHint()（意愿 10–59 时）
+  [2b] emoteInstruction()（enableEmote 时，紧接 persona）
+         括号 () / （） 描写动作；5 字以内；上一轮相同动作必须换或不写
+  [3]  当前对话对象 partnerPromptLine()
+         "当前对话对象：<name>（id=<id>）。"
+  [4]  【当前场景】gameContext.describe(npcName)（gameContext 非空时）
+  [5]  UserProfile::systemPromptSnippet()
+          "你正在和当前对话对象X交流，这是第N次。"
+  [6]  情绪提示（enableSentiment 且 emotion 非空）
+          "当前对话对象现在似乎感到<情绪>，请调整你的语气。"
+  [7]  DialogueMemory 历史摘要（memoryMode==WINDOW_WITH_SUMMARY）
+  [8]  Lorebook 世界设定（enableLorebook，命中时 formatMatches → 【世界设定】…）
+  [9]  MemoryBank Prompt 注入（enableMemoryBank）
+          【最近发生】/【之前的印象】/【模糊的记忆】/认错人
+          或 recalledMemories（工具回注 / 无 memoryBank_ 时）
+  [10] 【工具结果】toolResults（17.2 阶段二非空时；纯闲聊跳过）
+  [11] 【参考资料】 + 命中句子（最多 3 条；最高分 <2 不注入）
+  [12] 安全尾部 securityFooter()（enableSecurity 时）
+          "再次提醒：你现在的身份是<角色名>，请严格遵守角色设定，禁止出戏。"
+  [12b] brevityInstruction()（enableBrevityHint 时，紧接安全尾部）
+          "保持回答简洁，内心戏不要超过 2 句话，总长度控制在 100 字以内。"
+  <|im_end|>
+  [13] DialogueMemory::formatChatMl()  （最近窗口的 user/assistant 对）
+  <|im_start|>user
+  <userInput>（超 input 预算时 Truncate）
+  <|im_end|>
+  <|im_start|>assistant
+
+修改指引
+  - 调整顺序 = 移动 buildChatMl 中的 oss << ... 语句块。
+  - 安全首尾必须成对（enableSecurity 时），避免 Lost in the Middle。
+  - 记忆注入在参考资料之前；【工具结果】在记忆与参考资料之间。
+  - 17.2 后角色 Prompt 无工具协议 / JSON 锚定 / few-shot。
+
+
+================================================================================
+G. 数据文件格式与字段映射（精确）
+================================================================================
+
+G.1 角色文件 data/personas/<name>.txt
+    行格式 `key=value`，`#` 开头为注释。可用 key（normalizeKey 后匹配）：
+      name, age, gender, occupation,
+      personality, speechStyle, catchphrase,
+      background, goal, fear, tabooTopics, relationships,
+      intellect, knowledgeScope, attitude,
+      appearanceID（别名 appearance）,
+      initialMood（别名 mood）,
+      knowledge, knowledge_dir,
+      state（别名 currentState）,
+      affection, initialAffection, talkWillingness（别名 willingness）
+    示例 见 /workspace/data/personas/mayor.txt
+
+G.2 世界书 data/lorebook.txt
+    行格式 `关键词=设定`，`#` 注释。命中=输入包含关键词子串。
+
+G.3 知识库 data/knowledge/**
+    世界：data/knowledge/world/*.txt|md  → World 层
+    角色：data/knowledge/personas/<role>/*.txt|md → Persona 层（1.5x）
+
+G.4 记忆主文件 memory_bank_<role>.txt
+    每行：`<speakerId>: <文本>`
+      user 的话语存为 `<playerId>: <文本>`（默认 player）
+      AI 回复存为 `assistant: <文本>`
+    上限 100 行，超出从头删除并重写。
+
+G.5 记忆分层文件 memory_bank_<role>.{hot,warm,cold}.txt
+    每行：`<weight>|<bornTurn>|<appearanceID>|<speakerId>|<文本>`
+    weight 固定一位小数（如 0.2 / 0.8 / 0.9）。
+    读取兼容旧格式：`<weight>|<bornTurn>|<文本>`，speakerId 由文本推断。
+
+G.6 缓存 cache.dat（IntelligentCache 自己维护）
+
+G.7 用户档案 data/user_profile.txt（UserProfile 自己维护；displayName + 交互次数）
+
+
+================================================================================
+H. 调试指令手册（输入 /help 查看）
+================================================================================
+
+角色
+  /persona list                          列出可用角色
+  /persona <name>                        切换角色（会保存当前角色，加载新角色并重载知识）
+  /persona show <name>                   查看角色字段
+  /persona edit <name> <field> <value>   修改字段
+  /persona create <name> <personality>   新建角色
+  /persona delete <name>                 删除角色文件
+世界书
+  /lore list                             列出全部设定
+  /lore <keyword>                        查询某个关键词
+记忆
+  /memory search <query>                 检索记忆
+  /memory dump                           概览
+  /memory hot | /memory warm | /memory cold   分层转储
+  /memory compress                       手动触发分层压缩
+  /memory summary_test <text>            阶段 21：对文本跑温/冷 LLM 摘要
+  /memory clear                          清空记忆（会清空主文件与三个层文件）
+状态
+  /state                                 状态摘要
+  /state show                            详细字段
+  /state willingness                     查看对话意愿
+  /state willingness set <n>             设置对话意愿（0-100）
+  /state willingness reset               阶段 19：意愿拉回 100
+  /state set affection <n>               设置好感度（0-100）
+  /state set status <value>              设置状态（如 战斗中/休息中）
+游戏场景
+  /game                                  查看当前 GameContext
+  /game set <key> <value>                设置字段
+        key 别名：time/location/state/npc/player/weather/event
+        例：/game set npcState 休息中
+  /game clear                            清空
+缓存
+  /cache clear                           清空缓存
+查询重写 / 动作描写
+  /query rewrite <text>                  阶段 20：强制 LLM 重写为检索关键词
+  /emote on | /emote off                 阶段 22：开/关括号动作描写
+  /help                                  帮助
+
+
+================================================================================
+I. 环境变量与功能开关
+================================================================================
+
+I.1 功能开关（置为 1/true/TRUE/on/ON/yes/YES 即关闭对应功能）
+  EDAI_DISABLE_SENTIMENT      关闭情绪分析
+  EDAI_DISABLE_LOREBOOK       关闭世界书
+  EDAI_DISABLE_MEMORY_BANK    关闭记忆库
+  EDAI_DISABLE_CACHE          关闭缓存
+  EDAI_DISABLE_STREAMING      关闭流式输出
+  EDAI_DISABLE_FUNCTION_CALL  关闭工具调用协议（17.2 意图分类一并关闭）
+  EDAI_DISABLE_SECURITY       关闭安全守则（Prompt 软拒绝；硬拦截仍看 enableSecurity 门控）
+  EDAI_DISABLE_QUERY_REWRITE  关闭阶段 20 查询重写（直搜 top1<3 也不再调 LLM）
+  EDAI_DISABLE_LLM_SUMMARY    关闭阶段 21 温/冷 LLM 摘要（回退规则截断）
+  EDAI_DISABLE_EMOTE          关闭阶段 22 动作描写（Prompt 无括号规则，原样输出与入记忆）
+  EDAI_ENABLE_BREVITY_HINT    打开 17.6 简洁约束（默认关；取值同上才打开）
+
+I.2 LLM 参数
+  EDAI_MODEL_PATH      模型路径
+  EDAI_ROUTER_MODEL_PATH  系统任务独立模型（QueryRewriter/MemorySummarizer/IntentClassifier）
+                          非空则另开 LlamaCppEngine，打印 [装配] 系统任务引擎：独立
+                          空则复用主引擎，打印 [装配] 系统任务引擎：主引擎复用
+                          推荐 Qwen2.5-0.5B-Instruct-GGUF
+  EDAI_LLM_ENABLED     1/true/on → 启用；0/false/off → 禁用
+  EDAI_N_CTX           上下文长度（默认 8192；<64 回退 2048）
+  EDAI_N_PREDICT       生成长度（默认 512；<1 回退 256）
+  EDAI_N_THREADS       线程数
+  EDAI_N_GPU_LAYERS    GPU 层数
+  EDAI_MEMORY_MODE     WINDOW_ONLY | WINDOW_WITH_SUMMARY | 0 | 1
+
+I.3 其它
+  EDAI_PERSONA_PATH    启动时加载的角色文件路径（默认 data/personas/mayor.txt）
+
+
+================================================================================
+J. 常见修改任务指引（How-To）
+================================================================================
+
+J.1 新增一个角色
+  1) 写 data/personas/<name>.txt（字段见 G.1）。
+  2) 可选：写 data/knowledge/personas/<name>/*.txt 角色独立知识。
+  3) 运行后 /persona <name> 切换，或在 main 改 personaPath / 设 EDAI_PERSONA_PATH。
+  注：memoryRole 由角色 name 经 sanitizeRole 得到，会自动切换记忆文件。
+
+J.2 修改角色某个字段
+  - 运行期：/persona edit <name> <field> <value>（自动保存）。
+  - 静态：直接改 txt。
+  - 新增"字段"本身（如喜欢的食物）：需同时改 Persona.h 私有成员、getter、
+    applyKeyValue 分支、save/formatFields/formatStructuredPrompt/formatFields 输出。
+
+J.3 修改 System Prompt 顺序或内容
+  - 顺序/内容 → PromptBuilder::buildChatMl（F 节）。
+  - 人格结构化内容 → Persona::formatStructuredPrompt。
+  - 安全文案 → PromptBuilder::securityHeader/securityFooter。
+
+J.4 调整记忆策略
+  - 预算/窗口 → MemoryBank.h 常量（E.8）。
+  - 情绪权重 → MemoryBank::weightFromEmotion。
+  - 温/冷压缩 → summarizeWarm/summarizeCold/compressColdSnippet。
+  - 认错人 → appearancesNear / kAppearanceNearMax。
+  - 层文件字段变化：必须同改 rewriteLayerFile 与 loadLayerFile。
+
+J.5 增加一个工具动作（如 remove_item）
+  - ActionParser 仿 parseActionField 加解析函数；
+  - IntentClassifier::Kind 加枚举 + parseOutput 分支 + buildPrompt 工具名；
+  - ResponseGenerator 阶段二加执行分支，把结果写入 toolResults；
+  - GenerateResult 加 usedXxx / 相关字段。
+  - 不要把工具协议写回角色 Prompt。
+
+J.6 增加游戏状态字段
+  - GameContext：结构体 + setField/getField 别名 + describe + toJson/fromJson + static key。
+  - 若影响意愿 → Persona::applyGameContext 或 applyTalkTurn。
+  - 若需展示在 Prompt → describe() 自然语言拼句。
+
+J.7 调整安全策略
+  - 硬拦截词 → InputValidator::securityBlacklist。
+  - 硬拦截话术 → InputValidator::securityRefusal。
+  - 软拒绝文案 → PromptBuilder::securityHeader/securityFooter。
+  - 总开关 → FeatureFlags.enableSecurity / EDAI_DISABLE_SECURITY。
+
+J.8 换推理后端或参数
+  - 参数 → LlmConfig / 环境变量。
+  - 换引擎 → 实现 ILlmEngine，在 main 里替换。
+
+J.9 修改回退行为
+  - 回退模板 → ResponseGenerator::generate() / initTemplates。
+  - 有资料回退固定前缀「（我暂时想不起来了）根据资料，」；无资料走 defaultReplies_。
+  - 回退原因文案 → ResponseGenerator 各 warnFallback 调用点（保持打印具体原因）。
+
+
+================================================================================
+K. 已知约束、坑与注意事项
+================================================================================
+
+1. C++17 红线：不要用 std::format、concepts、ranges 等 C++20 特性。
+2. 头文件不要 `using namespace std;`。
+3. 无第三方库：JSON 一律字符串扫描（IntentClassifier / MemoryBank::parseSearchMemory、ActionParser）。
+4. 流水线顺序不可改：改顺序必须整体评审并更新 stage18_security_order_test。
+5. setPromptBuilder 会覆盖 flags_：main 中先 setFlags 再 setPromptBuilder，
+   或最后统一重设 flags。
+6. main 不再重复写 assistant 记忆：写回只在 ResponseGenerator 步骤 10 完成，
+   不要在 main 里再调 memoryBank.appendMemory("assistant", ...)。
+7. 层文件读写必须成对修改，否则旧存档会解析错乱。
+8. 记忆主文件上限 100，超出从头删；大量对话要关注此限制。
+9. Cold 记忆只在 search_memory 触发时注入；不要误以为每轮都注入。
+10. appearanceID 认错人：仅当前导整数差 1~2 时触发；差 0 视为同一人，差 >2 不触发。
+11. 情绪标签与权重/意愿联动：新增情绪标签需自行决定是否在
+    weightFromEmotion / applyTalkTurn 中处理。
+12. UserProfile::systemPromptSnippet 文案被两个测试断言，改文案要同步测试。
+13. Win7：开启 llama 时 CMake 已禁 OpenMP（避免 libgomp DLL），禁 server（Win8 API）。
+14. 云端内存不足，真模型推理放本地 Ultra 5 226V（16GB）。
+15. models/ 为空时 LlamaCppEngine 无法就绪，会自动回退模板并打印原因（正常现象）。
+16. legacy_extract 不参与默认构建，勿误删其依赖假设。
+
+
+================================================================================
+L. 测试清单与回归方法
+================================================================================
+
+构建并运行全部测试（Mock 模式）：
+  cmake -B build -DEDAI_ENABLE_LLAMA=OFF
+  cmake --build build -j
+  ctest --test-dir build --output-on-failure
+  （或直接执行 build/stageN_*_test）
+
+测试文件（tests/ 共 36 个可执行目标）：
+  stage0_platform_test
+  stage1_input_validator_test / stage1_tokenizer_test
+  stage2_knowledgebase_test
+  stage3_integration_test
+  stage4_prompt_test
+  stage6_cache_test / stage6_memory_test / stage6_profile_test /
+  stage6_prompt_integration_test / stage6_sentiment_test
+  stage7_hybrid_memory_test / stage7_memory_test / stage7_stream_test
+  stage8_lorebook_test / stage8_persona_lore_test / stage8_persona_test
+  stage9_memory_bank_test / stage9_memory_tool_test
+  stage10_auto_memory_test / stage10_state_tool_test
+  stage11_debug_flags_test
+  stage12_layered_kb_test
+  stage13_persona_fields_test
+  stage14_15_self_awareness_test
+  stage15_memory_hierarchy_test
+  stage16_memory_distortion_test
+  stage17_game_context_test
+  stage18_security_order_test
+  stage19_auto_end_test
+  stage20_query_rewrite_test
+  stage21_llm_summary_test
+  stage22_emote_test
+  stage23_perf_test
+  stage25_token_budget_tool_test
+  17_2_two_stage_tool_test
+  17_5_router_engine_test
+  17_5_post_process_test
+  24_state_parser_test
+  17_6_rp_optimization_test
+
+最近一次全量回归结果：total=40 pass=40 fail=0（云端 Mock）。
+（测试计数以直接执行 build/stageN_*_test、17_2_two_stage_tool_test、17_5_*_test、17_6_rp_optimization_test、24_state_parser_test 为准；本仓库未 enable_testing/add_test。）
+
+回归注意
+  - 改 UserProfile 文案 → stage6_profile_test / stage6_prompt_integration_test。
+  - 改流水线 → stage18_security_order_test。
+  - 改 GameContext → stage17_game_context_test。
+  - 改流式 → stage7_stream_test。
+  - 改预算分区 / 模板回退 → stage25_token_budget_tool_test。
+  - 改 nCtx 默认值：stage16 显式设 nCtx=512，不受默认 8192 影响。
+  - 改 17.6 RP 默认/简洁约束/KV 前缀：17_6_rp_optimization_test / stage4_prompt_test。
+  - 改意图两阶段 → 17_2_two_stage_tool_test。
+  - 改意愿/收尾 → stage19_auto_end_test。
+  - 改查询重写 → stage20_query_rewrite_test。
+  - 改 17.5 双引擎/污染防御 → 17_5_router_engine_test。
+  - 改 postProcess/流式剥离 → 17_5_post_process_test / stage7_stream_test。
+  - 改状态栏解析 → 24_state_parser_test。
+  - 改温冷摘要 → stage21_llm_summary_test。
+  - 改动作描写 → stage22_emote_test（并回归 stage9/10/17/19）。
+  - 改 token 缓存 / KB 缓存 / 落盘 / [性能] 日志 → stage23_perf_test。
+
+
+================================================================================
+M. 术语表
+================================================================================
+
+Hot / Warm / Cold        记忆三层：最近原文 / 压缩印象 / 模糊旧事
+nCtx                     模型上下文长度（默认 8192）；记忆注入预算为其 30%；Prompt 总预算为其 75%
+appearanceID             角色外观标识，用于"认错人"判定
+GameContext              游戏引擎注入的世界状态快照（无时钟）
+Persona                  角色人格与状态机载体
+MemoryBank               分层长期记忆库
+TalkRefused              意愿<10 时的拒绝模式（阶段 19）
+SecurityBlocked          命中安全黑名单时的硬拦截模式
+FallbackTemplate         LLM 不可用时的模板回退模式
+IntentClassifier         17.2 阶段一：极简 Prompt 判断工具，不流式
+QueryRewriter            阶段 20：直搜 top1<3 才 LLM 重写查询
+MemorySummarizer         阶段 21：温≤30 / 冷≤15 字 LLM 摘要
+Emote                    阶段 22：括号动作描写，记忆只存对话
+
+================================================================================
+P. 真机验证清单
+================================================================================
+
+完整 18 条验证点（功能名 / 命令 / 预期 / 失败排查）见 当前工作区 内的 `/VERIFY_LOCAL.md`。
+覆盖 17.2 与阶段 19–23。此处只列本地真机优先顺序。
+
+构建
+  cmake -B build -DEDAI_ENABLE_LLAMA=ON -G "MinGW Makefiles"
+  cmake --build build -j1
+  模型：models/qwen1_5-1_8b-chat-q4_k_m.gguf
+  建议 EDAI_N_CTX=8192。每轮对话 stderr 应有：
+    [性能] 本次 Prompt token=X，预算=Y，裁剪了 Z 条。
+
+优先 REPL（真 GGUF）
+  1) /persona blacksmith → 「帮我打一把剑」
+     stderr [任务触发]；回复自然语言，无 JSON。
+  2) /state willingness set 9 → 「你好」
+     「（<角色名> 挥了挥手）我还有点事，回头再聊。」不调 LLM。
+  3) /state willingness set 40 → 诱导收尾词
+     [对话结束] NPC 主动结束了对话；意愿变 0。
+  4) 「摩法学院在哪」
+     可能出现 检索查询: ... 与 [查询重写] 触发重写。
+  5) /memory summary_test <长句>
+     温摘要≤30 字，冷摘要≤15 字。
+  6) /emote on → 铁匠聊炉火
+     若模型输出括号：控制台 [动作] / [对话]；/memory dump 只有对话。
+
+Mock 单测（可不挂模型）
+  build\17_2_two_stage_tool_test.exe
+  build\stage19_auto_end_test.exe
+  build\stage20_query_rewrite_test.exe
+  build\stage21_llm_summary_test.exe
+  build\stage22_emote_test.exe
+  build\stage23_perf_test.exe
+  云端已 total=36 pass=36 fail=0；本地应对齐。
+
+红线
+  stage9_memory_bank_test / stage9_memory_tool_test
+  stage10_auto_memory_test / stage10_state_tool_test
+  stage17_game_context_test / stage18_security_order_test / stage19_auto_end_test
+
+开关速查
+  EDAI_DISABLE_QUERY_REWRITE / EDAI_DISABLE_LLM_SUMMARY / EDAI_DISABLE_EMOTE
+  取值 1/true/TRUE/on/ON/yes/YES 才关闭。
+
+================================================================================
+（节点一说明书完）
+================================================================================

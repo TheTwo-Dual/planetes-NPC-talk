@@ -1,0 +1,1352 @@
+#include "MemoryBank.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+
+const std::set<std::string>& stopTokens() {
+    static const std::set<std::string> kStop = {
+        "的", "了", "吗", "呢", "啊", "吧", "着", "过", "和", "与", "或",
+        "在", "是", "也", "就", "都", "很", "还", "又", "但", "而",
+        "a", "an", "the", "is", "are", "to", "of", "and", "or"
+    };
+    return kStop;
+}
+
+bool isAsciiPunctuationOrSpace(unsigned char byte) {
+    return byte < 0x80 && (std::ispunct(static_cast<unsigned char>(byte)) != 0 ||
+                           std::isspace(static_cast<unsigned char>(byte)) != 0);
+}
+
+bool containsAlnumOrCjk(const std::string& token) {
+    const std::vector<std::string> chars = Tokenizer::splitUtf8Chars(token);
+    for (std::size_t i = 0; i < chars.size(); ++i) {
+        const std::string& ch = chars[i];
+        if (ch.empty()) {
+            continue;
+        }
+        const unsigned char b0 = static_cast<unsigned char>(ch[0]);
+        if (b0 < 0x80) {
+            if (std::isalnum(b0) != 0) {
+                return true;
+            }
+            continue;
+        }
+        if ((b0 & 0x80) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string formatWeight(double weight) {
+    std::ostringstream oss;
+    oss.setf(std::ios::fixed);
+    oss.precision(1);
+    oss << weight;
+    return oss.str();
+}
+
+}
+
+MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
+    : role_(sanitizeRole(role)),
+      directory_(directory.empty() ? std::string(".") : directory),
+      currentSpeaker_("player"),
+      currentTurn_(0),
+      enableLlmSummary_(false) {
+    if (role_.empty()) {
+        throw std::invalid_argument("MemoryBank role must not be empty");
+    }
+    filePath_ = joinPath(directory_, roleFileName(role_));
+}
+
+MemoryBank::~MemoryBank() {
+    flush();
+    closeAppendStream();
+}
+
+bool MemoryBank::load() {
+    closeAppendStream();
+    records_.clear();
+    invertedIndex_.clear();
+    hot_.clear();
+    warm_.clear();
+    cold_.clear();
+    currentTurn_ = 0;
+    std::ifstream in(filePath_.c_str());
+    if (in.is_open()) {
+        std::string line;
+        while (std::getline(in, line)) {
+            const std::string cleaned = trim(line);
+            if (cleaned.empty()) {
+                continue;
+            }
+            indexRecord(cleaned);
+        }
+        if (records_.size() > kMaxRecords) {
+            records_.erase(records_.begin(),
+                           records_.begin() + static_cast<std::ptrdiff_t>(records_.size() - kMaxRecords));
+            rebuildIndex();
+            rewriteFile();
+        }
+    }
+    const bool loadedHot = loadLayerFile(layerFilePath("hot"), &hot_);
+    const bool loadedWarm = loadLayerFile(layerFilePath("warm"), &warm_);
+    const bool loadedCold = loadLayerFile(layerFilePath("cold"), &cold_);
+    if (!loadedHot && !loadedWarm && !loadedCold && !records_.empty()) {
+        rebuildLayersFromRecords();
+        rewriteLayerFiles();
+        return true;
+    }
+    int maxTurn = 0;
+    for (std::size_t i = 0; i < hot_.size(); ++i) {
+        maxTurn = std::max(maxTurn, hot_[i].bornTurn);
+    }
+    for (std::size_t i = 0; i < warm_.size(); ++i) {
+        maxTurn = std::max(maxTurn, warm_[i].bornTurn);
+    }
+    for (std::size_t i = 0; i < cold_.size(); ++i) {
+        maxTurn = std::max(maxTurn, cold_[i].bornTurn);
+    }
+    currentTurn_ = std::max(maxTurn, static_cast<int>(records_.size()));
+    return !records_.empty() || loadedHot || loadedWarm || loadedCold;
+}
+
+bool MemoryBank::flush() {
+    bool ok = true;
+    if (appendOut_.is_open()) {
+        appendOut_.flush();
+        if (!appendOut_) {
+            ok = false;
+        }
+    }
+    if (!rewriteLayerFiles()) {
+        ok = false;
+    }
+    return ok;
+}
+
+bool MemoryBank::switchRole(const std::string& role) {
+    const std::string cleaned = sanitizeRole(role);
+    if (cleaned.empty()) {
+        return false;
+    }
+    flush();
+    closeAppendStream();
+    role_ = cleaned;
+    filePath_ = joinPath(directory_, roleFileName(role_));
+    load();
+    return true;
+}
+
+void MemoryBank::setCurrentSpeaker(const std::string& speakerId) {
+    const std::string cleaned = sanitizeRole(speakerId);
+    currentSpeaker_ = cleaned.empty() ? std::string("player") : cleaned;
+}
+
+void MemoryBank::setCurrentAppearance(const std::string& appearanceID) {
+    currentAppearance_ = trim(appearanceID);
+}
+
+bool MemoryBank::appendMemory(const std::string& content) {
+    return appendMemory(role_, content, std::string(), currentAppearance_);
+}
+
+bool MemoryBank::appendMemory(const std::string& role, const std::string& content) {
+    return appendMemory(role, content, std::string(), currentAppearance_);
+}
+
+bool MemoryBank::appendMemory(const std::string& role, const std::string& content,
+                              const std::string& emotion) {
+    return appendMemory(role, content, emotion, currentAppearance_);
+}
+
+bool MemoryBank::appendMemory(const std::string& role, const std::string& content,
+                              const std::string& emotion, const std::string& appearanceID) {
+    const std::string cleaned = trim(content);
+    if (cleaned.empty()) {
+        return false;
+    }
+    const std::string cleanedRole = sanitizeRole(role);
+    if (cleanedRole.empty()) {
+        return false;
+    }
+    std::string speakerId = cleanedRole;
+    std::string stored = cleaned;
+    if (cleanedRole == "user") {
+        speakerId = currentSpeaker_.empty() ? std::string("player") : currentSpeaker_;
+        stored = speakerId + ": " + cleaned;
+    } else if (cleanedRole == "assistant") {
+        stored = "assistant: " + cleaned;
+        speakerId = "assistant";
+    } else if (cleanedRole == role_) {
+        speakerId = cleanedRole;
+    } else if (cleanedRole == currentSpeaker_) {
+        stored = cleanedRole + ": " + cleaned;
+        speakerId = cleanedRole;
+    } else {
+        return false;
+    }
+    const std::string appearance =
+        trim(appearanceID).empty() ? currentAppearance_ : trim(appearanceID);
+    return persistNewRecord(stored, weightFromEmotion(emotion), appearance, speakerId);
+}
+
+std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int topK) const {
+    std::vector<Hit> hits = searchLayer(hot_, query, topK, Layer::Hot);
+    if (!hits.empty()) {
+        return hits;
+    }
+    hits = searchLayer(warm_, query, topK, Layer::Warm);
+    if (!hits.empty()) {
+        return hits;
+    }
+    hits = searchLayer(cold_, query, topK, Layer::Cold);
+    if (!hits.empty()) {
+        return hits;
+    }
+    if (hot_.empty() && warm_.empty() && cold_.empty()) {
+        if (topK <= 0 || query.empty() || records_.empty()) {
+            return hits;
+        }
+        const std::vector<std::string> tokens = extractIndexTokens(query);
+        if (tokens.empty()) {
+            return hits;
+        }
+        std::map<int, int> scores;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            std::map<std::string, std::vector<int> >::const_iterator it =
+                invertedIndex_.find(tokens[i]);
+            if (it == invertedIndex_.end()) {
+                continue;
+            }
+            const int weight = tokenWeight(tokens[i]);
+            for (std::size_t j = 0; j < it->second.size(); ++j) {
+                const int recordId = it->second[j];
+                const Record& rec = records_[static_cast<std::size_t>(recordId)];
+                std::map<std::string, int>::const_iterator freqIt = rec.termFreq.find(tokens[i]);
+                const int tf = (freqIt == rec.termFreq.end()) ? 1 : freqIt->second;
+                scores[recordId] += tf * weight;
+            }
+        }
+        std::vector<std::pair<int, int> > ranked;
+        for (std::map<int, int>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
+            if (it->second > 0) {
+                ranked.push_back(std::make_pair(it->second, it->first));
+            }
+        }
+        std::sort(ranked.begin(), ranked.end(),
+                  [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+                      if (a.first != b.first) {
+                          return a.first > b.first;
+                      }
+                      return a.second < b.second;
+                  });
+        const int limit = std::min(topK, static_cast<int>(ranked.size()));
+        hits.reserve(static_cast<std::size_t>(limit));
+        for (int i = 0; i < limit; ++i) {
+            Hit hit;
+            const Record& rec = records_[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].second)];
+            hit.text = rec.text;
+            hit.role = role_;
+            hit.score = ranked[static_cast<std::size_t>(i)].first;
+            hit.layer = Layer::Hot;
+            hit.layerLabel = layerLabel(Layer::Hot);
+            hit.emotionalWeight = 0.2;
+            hits.push_back(hit);
+        }
+    }
+    return hits;
+}
+
+std::vector<MemoryBank::Hit> MemoryBank::searchWarm(const std::string& query, int topK) const {
+    return searchLayer(warm_, query, topK, Layer::Warm);
+}
+
+std::vector<MemoryBank::Hit> MemoryBank::searchCold(const std::string& query, int topK) const {
+    return searchLayer(cold_, query, topK, Layer::Cold);
+}
+
+std::string MemoryBank::formatHits(const std::vector<Hit>& hits) const {
+    if (hits.empty()) {
+        return std::string();
+    }
+    std::ostringstream oss;
+    oss << "【角色记忆】";
+    std::string hotPart;
+    std::string warmPart;
+    std::string coldPart;
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+        std::string* dest = &hotPart;
+        if (hits[i].layer == Layer::Warm) {
+            dest = &warmPart;
+        } else if (hits[i].layer == Layer::Cold) {
+            dest = &coldPart;
+        }
+        if (!dest->empty()) {
+            *dest += "；";
+        }
+        *dest += certaintyPrefix(hits[i].layer);
+        if (hits[i].layer == Layer::Cold) {
+            *dest += compressColdSnippet(hits[i].text);
+        } else {
+            *dest += hits[i].text;
+        }
+    }
+    bool wrote = false;
+    if (!hotPart.empty()) {
+        oss << "【最近发生】" << hotPart;
+        wrote = true;
+    }
+    if (!warmPart.empty()) {
+        if (wrote) {
+            oss << " ";
+        }
+        oss << "【之前的印象】" << warmPart;
+        wrote = true;
+    }
+    if (!coldPart.empty()) {
+        if (wrote) {
+            oss << " ";
+        }
+        oss << "【模糊的记忆】" << coldPart;
+    }
+    return oss.str();
+}
+
+std::string MemoryBank::formatHierarchy() const {
+    return buildPromptInjection(std::string(), 512, false, currentAppearance_).text;
+}
+
+std::string MemoryBank::formatColdRecall(const std::string& query) const {
+    return buildPromptInjection(query, 512, true, currentAppearance_).text;
+}
+
+std::string MemoryBank::formatLayerDump(Layer layer) const {
+    const std::vector<LayerRecord>* records = &hot_;
+    const char* title = "热记忆";
+    if (layer == Layer::Warm) {
+        records = &warm_;
+        title = "温记忆";
+    } else if (layer == Layer::Cold) {
+        records = &cold_;
+        title = "冷记忆";
+    }
+    std::ostringstream oss;
+    oss << title << " " << records->size() << " 条";
+    for (std::size_t i = 0; i < records->size(); ++i) {
+        oss << "\n[" << i << "] w=" << formatWeight((*records)[i].emotionalWeight)
+            << " turn=" << (*records)[i].bornTurn
+            << " face=" << (*records)[i].appearanceID
+            << " who=" << (*records)[i].speakerId
+            << " " << (*records)[i].text;
+    }
+    return oss.str();
+}
+
+bool MemoryBank::compress() {
+    const bool changed = compressLayers();
+    rewriteLayerFiles();
+    return changed;
+}
+
+void MemoryBank::setEnableLlmSummary(bool enable) {
+    enableLlmSummary_ = enable;
+}
+
+void MemoryBank::setWarmSummarizer(std::function<std::string(const std::string&)> summarizer) {
+    warmSummarizer_ = std::move(summarizer);
+}
+
+void MemoryBank::setColdSummarizer(std::function<std::string(const std::string&)> summarizer) {
+    coldSummarizer_ = std::move(summarizer);
+}
+
+bool MemoryBank::enableLlmSummary() const {
+    return enableLlmSummary_;
+}
+
+const std::string& MemoryBank::role() const {
+    return role_;
+}
+
+const std::string& MemoryBank::filePath() const {
+    return filePath_;
+}
+
+const std::string& MemoryBank::currentSpeaker() const {
+    return currentSpeaker_;
+}
+
+const std::string& MemoryBank::currentAppearance() const {
+    return currentAppearance_;
+}
+
+MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
+    const std::string& query, int nCtx, bool includeCold) const {
+    return buildPromptInjection(query, nCtx, includeCold, currentAppearance_);
+}
+
+MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
+    const std::string& query, int nCtx, bool includeCold,
+    const std::string& currentAppearanceID) const {
+    PromptInjection injection;
+    injection.tokens = 0;
+    injection.hasHot = false;
+    injection.hasWarm = false;
+    injection.hasCold = false;
+    injection.mistakenIdentity = false;
+
+    const int ctx = nCtx > 0 ? nCtx : 512;
+    int remaining = static_cast<int>(ctx * 0.3);
+    if (remaining < 1) {
+        remaining = 1;
+    }
+
+    std::vector<std::string> coldLines;
+    bool mistaken = false;
+    if (includeCold && !query.empty()) {
+        const std::vector<Hit> coldHits = searchCold(query, 1);
+        if (!coldHits.empty()) {
+            const std::string snippet = compressColdSnippet(coldHits[0].text);
+            const std::string line = certaintyPrefix(Layer::Cold) + snippet;
+            if (estimateTokens(line) <= kColdTokenBudget) {
+                coldLines.push_back(line);
+                if (appearancesNear(currentAppearanceID, coldHits[0].appearanceID)) {
+                    mistaken = true;
+                }
+            }
+        }
+    }
+
+    std::vector<std::string> warmLines;
+    if (!query.empty()) {
+        const std::vector<Hit> warmHits = searchWarm(query, kWarmHitMax);
+        int warmContent = 0;
+        for (std::size_t i = 0; i < warmHits.size(); ++i) {
+            const std::string line = certaintyPrefix(Layer::Warm) + warmHits[i].text;
+            const int cost = estimateTokens(line);
+            if (warmContent + cost > kWarmTokenBudget) {
+                break;
+            }
+            warmLines.push_back(line);
+            warmContent += cost;
+        }
+    }
+
+    auto sectionCost = [](const char* label, const std::vector<std::string>& lines) {
+        if (lines.empty()) {
+            return 0;
+        }
+        std::string text = label;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (i > 0) {
+                text += "；";
+            }
+            text += lines[i];
+        }
+        return estimateTokens(text);
+    };
+
+    const std::string mistakenLine =
+        "你看着面前的人，觉得面容有些熟悉，但不敢确认，你似乎把他认成了另一个人。";
+    const std::string coldWarn = "不要用肯定、确凿的语气重复这些模糊印象。";
+
+    auto packedCost = [&](const std::vector<std::string>& hotLines,
+                          const std::vector<std::string>& warmPacked,
+                          const std::vector<std::string>& coldPacked,
+                          bool withMistaken) {
+        int total = 0;
+        total += sectionCost("【最近发生】", hotLines);
+        total += sectionCost("【之前的印象】", warmPacked);
+        total += sectionCost("【模糊的记忆】", coldPacked);
+        if (!coldPacked.empty()) {
+            total += estimateTokens(coldWarn);
+        }
+        if (withMistaken && !coldPacked.empty()) {
+            total += estimateTokens(mistakenLine);
+        }
+        return total;
+    };
+
+    std::vector<std::string> keptCold = coldLines;
+    std::vector<std::string> keptWarm = warmLines;
+    while (packedCost(std::vector<std::string>(), keptWarm, keptCold, mistaken) > remaining) {
+        if (!keptCold.empty()) {
+            keptCold.clear();
+            continue;
+        }
+        if (!keptWarm.empty()) {
+            keptWarm.pop_back();
+            continue;
+        }
+        break;
+    }
+
+    std::vector<std::string> hotNewest;
+    int hotContent = 0;
+    for (std::size_t n = hot_.size(); n > 0; --n) {
+        const std::string line = certaintyPrefix(Layer::Hot) + hot_[n - 1].text;
+        const int cost = estimateTokens(line);
+        if (hotContent + cost > kHotTokenBudget) {
+            break;
+        }
+        std::vector<std::string> trial = hotNewest;
+        trial.insert(trial.begin(), line);
+        if (packedCost(trial, keptWarm, keptCold, mistaken) > remaining) {
+            break;
+        }
+        hotNewest.swap(trial);
+        hotContent += cost;
+    }
+    std::vector<std::string> hotLines = hotNewest;
+
+    while (packedCost(hotLines, keptWarm, keptCold, mistaken) > remaining) {
+        if (!keptCold.empty()) {
+            keptCold.clear();
+            continue;
+        }
+        if (!keptWarm.empty()) {
+            keptWarm.pop_back();
+            continue;
+        }
+        if (!hotLines.empty()) {
+            hotLines.erase(hotLines.begin());
+            continue;
+        }
+        break;
+    }
+    coldLines.swap(keptCold);
+    warmLines.swap(keptWarm);
+    if (coldLines.empty()) {
+        mistaken = false;
+    }
+
+    std::ostringstream oss;
+    bool wrote = false;
+    if (!hotLines.empty()) {
+        oss << "【最近发生】";
+        for (std::size_t i = 0; i < hotLines.size(); ++i) {
+            if (i > 0) {
+                oss << "；";
+            }
+            oss << hotLines[i];
+        }
+        wrote = true;
+        injection.hasHot = true;
+    }
+    if (!warmLines.empty()) {
+        if (wrote) {
+            oss << "\n";
+        }
+        oss << "【之前的印象】";
+        for (std::size_t i = 0; i < warmLines.size(); ++i) {
+            if (i > 0) {
+                oss << "；";
+            }
+            oss << warmLines[i];
+        }
+        wrote = true;
+        injection.hasWarm = true;
+    }
+    if (!coldLines.empty()) {
+        if (wrote) {
+            oss << "\n";
+        }
+        oss << "【模糊的记忆】";
+        for (std::size_t i = 0; i < coldLines.size(); ++i) {
+            if (i > 0) {
+                oss << "；";
+            }
+            oss << coldLines[i];
+        }
+        oss << "\n不要用肯定、确凿的语气重复这些模糊印象。";
+        wrote = true;
+        injection.hasCold = true;
+    }
+    if (mistaken) {
+        if (wrote) {
+            oss << "\n";
+        }
+        oss << "你看着面前的人，觉得面容有些熟悉，但不敢确认，你似乎把他认成了另一个人。";
+        injection.mistakenIdentity = true;
+    }
+    injection.text = oss.str();
+    injection.tokens = estimateTokens(injection.text);
+    return injection;
+}
+
+std::size_t MemoryBank::size() const {
+    return records_.size();
+}
+
+std::size_t MemoryBank::hotSize() const {
+    return hot_.size();
+}
+
+std::size_t MemoryBank::warmSize() const {
+    return warm_.size();
+}
+
+std::size_t MemoryBank::coldSize() const {
+    return cold_.size();
+}
+
+void MemoryBank::clear() {
+    closeAppendStream();
+    records_.clear();
+    invertedIndex_.clear();
+    hot_.clear();
+    warm_.clear();
+    cold_.clear();
+    currentTurn_ = 0;
+    std::ofstream out(filePath_.c_str(), std::ios::trunc);
+    std::ofstream hotOut(layerFilePath("hot").c_str(), std::ios::trunc);
+    std::ofstream warmOut(layerFilePath("warm").c_str(), std::ios::trunc);
+    std::ofstream coldOut(layerFilePath("cold").c_str(), std::ios::trunc);
+}
+
+std::string MemoryBank::recordText(std::size_t index) const {
+    if (index >= records_.size()) {
+        return std::string();
+    }
+    return records_[index].text;
+}
+
+std::string MemoryBank::hotText(std::size_t index) const {
+    if (index >= hot_.size()) {
+        return std::string();
+    }
+    return hot_[index].text;
+}
+
+std::string MemoryBank::hotAppearance(std::size_t index) const {
+    if (index >= hot_.size()) {
+        return std::string();
+    }
+    return hot_[index].appearanceID;
+}
+
+std::string MemoryBank::coldAppearance(std::size_t index) const {
+    if (index >= cold_.size()) {
+        return std::string();
+    }
+    return cold_[index].appearanceID;
+}
+
+std::string MemoryBank::warmText(std::size_t index) const {
+    if (index >= warm_.size()) {
+        return std::string();
+    }
+    return warm_[index].text;
+}
+
+std::string MemoryBank::coldText(std::size_t index) const {
+    if (index >= cold_.size()) {
+        return std::string();
+    }
+    return cold_[index].text;
+}
+
+double MemoryBank::hotWeight(std::size_t index) const {
+    if (index >= hot_.size()) {
+        return 0.0;
+    }
+    return hot_[index].emotionalWeight;
+}
+
+int MemoryBank::currentTurn() const {
+    return currentTurn_;
+}
+
+MemoryBank::ToolCall MemoryBank::parseSearchMemory(const std::string& text) {
+    ToolCall call;
+    call.found = false;
+    if (text.empty()) {
+        return call;
+    }
+    const std::size_t actionPos = text.find("\"action\"");
+    if (actionPos == std::string::npos) {
+        return call;
+    }
+    const std::string action = extractQuoted(text, actionPos);
+    if (action != "search_memory") {
+        return call;
+    }
+    const std::size_t queryPos = text.find("\"query\"", actionPos);
+    if (queryPos == std::string::npos) {
+        return call;
+    }
+    const std::string query = extractQuoted(text, queryPos);
+    if (query.empty()) {
+        return call;
+    }
+    call.found = true;
+    call.action = action;
+    call.query = query;
+    return call;
+}
+
+std::string MemoryBank::sanitizeRole(const std::string& role) {
+    std::string out;
+    out.reserve(role.size());
+    for (std::size_t i = 0; i < role.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(role[i]);
+        if (std::isalnum(c) != 0 || c == '_' || c == '-') {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    return out;
+}
+
+std::string MemoryBank::roleFromPersona(const std::string& displayName,
+                                        const std::string& configPath) {
+    std::string role = sanitizeRole(displayName);
+    if (!role.empty()) {
+        return role;
+    }
+
+    std::string fileName = configPath;
+    const std::size_t slash = fileName.find_last_of("/\\");
+    if (slash != std::string::npos) {
+        fileName = fileName.substr(slash + 1);
+    }
+    const std::size_t dot = fileName.find_last_of('.');
+    if (dot != std::string::npos) {
+        fileName = fileName.substr(0, dot);
+    }
+    role = sanitizeRole(fileName);
+    if (!role.empty()) {
+        return role;
+    }
+
+    const std::string seed = displayName + "|" + configPath;
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (std::size_t i = 0; i < seed.size(); ++i) {
+        hash ^= static_cast<unsigned char>(seed[i]);
+        hash *= 1099511628211ULL;
+    }
+    std::ostringstream oss;
+    oss << "npc_" << std::hex << hash;
+    return oss.str();
+}
+
+std::string MemoryBank::roleFileName(const std::string& role) {
+    return "memory_bank_" + sanitizeRole(role) + ".txt";
+}
+
+double MemoryBank::weightFromEmotion(const std::string& emotion) {
+    if (emotion == "恐惧") {
+        return 0.9;
+    }
+    if (emotion == "愉悦" || emotion == "愤怒") {
+        return 0.8;
+    }
+    return 0.2;
+}
+
+std::string MemoryBank::layerLabel(Layer layer) {
+    if (layer == Layer::Warm) {
+        return "温";
+    }
+    if (layer == Layer::Cold) {
+        return "冷";
+    }
+    return "热";
+}
+
+std::string MemoryBank::certaintyPrefix(Layer layer) {
+    if (layer == Layer::Warm) {
+        return "隐约记得：";
+    }
+    if (layer == Layer::Cold) {
+        return "模糊印象：";
+    }
+    return "记得：";
+}
+
+int MemoryBank::estimateTokens(const std::string& text) {
+    const std::vector<std::string> chars = Tokenizer::splitUtf8Chars(text);
+    int tokens = 0;
+    for (std::size_t i = 0; i < chars.size(); ++i) {
+        if (chars[i].empty()) {
+            continue;
+        }
+        const unsigned char b0 = static_cast<unsigned char>(chars[i][0]);
+        if (b0 < 0x80) {
+            if (std::isspace(b0) != 0) {
+                continue;
+            }
+            tokens += 1;
+        } else {
+            tokens += 2;
+        }
+    }
+    if (tokens < 1 && !text.empty()) {
+        return 1;
+    }
+    return tokens;
+}
+
+int MemoryBank::appearanceDistance(const std::string& left, const std::string& right) {
+    if (left.empty() || right.empty()) {
+        return 1000;
+    }
+    bool leftOk = false;
+    bool rightOk = false;
+    const int leftN = parseLeadingInt(left, &leftOk);
+    const int rightN = parseLeadingInt(right, &rightOk);
+    if (leftOk && rightOk) {
+        return leftN > rightN ? leftN - rightN : rightN - leftN;
+    }
+    if (left == right) {
+        return 0;
+    }
+    std::size_t same = 0;
+    const std::size_t n = std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        if (left[i] == right[i]) {
+            ++same;
+        }
+    }
+    const std::size_t longer = std::max(left.size(), right.size());
+    if (longer == 0) {
+        return 1000;
+    }
+    return static_cast<int>(longer - same);
+}
+
+bool MemoryBank::appearancesNear(const std::string& left, const std::string& right) {
+    if (left.empty() || right.empty() || left == right) {
+        return false;
+    }
+    return appearanceDistance(left, right) <= kAppearanceNearMax &&
+           appearanceDistance(left, right) > 0;
+}
+
+std::string MemoryBank::compressColdSnippet(const std::string& text) {
+    std::string body = text;
+    const std::size_t colon = body.find(": ");
+    if (colon != std::string::npos && colon < 24) {
+        body = body.substr(colon + 2);
+    }
+    return truncateUtf8(body, static_cast<std::size_t>(kColdCharLimit));
+}
+
+void MemoryBank::rebuildIndex() {
+    invertedIndex_.clear();
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+        const Record& rec = records_[i];
+        for (std::map<std::string, int>::const_iterator it = rec.termFreq.begin();
+             it != rec.termFreq.end(); ++it) {
+            std::vector<int>& posting = invertedIndex_[it->first];
+            const int recordId = static_cast<int>(i);
+            if (posting.empty() || posting.back() != recordId) {
+                posting.push_back(recordId);
+            }
+        }
+    }
+}
+
+bool MemoryBank::rewriteFile() const {
+    closeAppendStream();
+    std::ofstream out(filePath_.c_str(), std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+        out << records_[i].text << "\n";
+        if (!out) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool MemoryBank::openAppendStream() {
+    if (appendOut_.is_open()) {
+        return true;
+    }
+    appendOut_.open(filePath_.c_str(), std::ios::app);
+    return appendOut_.is_open();
+}
+
+void MemoryBank::closeAppendStream() const {
+    if (appendOut_.is_open()) {
+        appendOut_.flush();
+        appendOut_.close();
+    }
+}
+
+bool MemoryBank::persistNewRecord(const std::string& text, double weight,
+                                 const std::string& appearanceID,
+                                 const std::string& speakerId) {
+    bool ok = true;
+    if (records_.size() >= kMaxRecords) {
+        indexRecord(text);
+        const std::size_t drop = records_.size() - kMaxRecords;
+        records_.erase(records_.begin(),
+                       records_.begin() + static_cast<std::ptrdiff_t>(drop));
+        rebuildIndex();
+        ok = rewriteFile();
+    } else {
+        if (!openAppendStream()) {
+            return false;
+        }
+        appendOut_ << text << "\n";
+        appendOut_.flush();
+        if (!appendOut_) {
+            return false;
+        }
+        indexRecord(text);
+    }
+    addToHot(text, weight, appearanceID, speakerId);
+    compressLayers();
+    rewriteLayerFiles();
+    return ok;
+}
+
+void MemoryBank::addToHot(const std::string& text, double weight,
+                         const std::string& appearanceID,
+                         const std::string& speakerId) {
+    ++currentTurn_;
+    LayerRecord rec;
+    rec.text = text;
+    rec.emotionalWeight = weight;
+    rec.bornTurn = currentTurn_;
+    rec.appearanceID = appearanceID;
+    rec.speakerId = speakerId.empty() ? speakerFromText(text) : speakerId;
+    fillTermFreq(&rec);
+    hot_.push_back(rec);
+}
+
+bool MemoryBank::compressLayers() {
+    bool changed = false;
+    std::vector<LayerRecord> keptHot;
+    keptHot.reserve(hot_.size());
+    for (std::size_t i = 0; i < hot_.size(); ++i) {
+        const LayerRecord& rec = hot_[i];
+        const int age = currentTurn_ - rec.bornTurn;
+        if (age < retentionWindow(rec.emotionalWeight)) {
+            keptHot.push_back(rec);
+            continue;
+        }
+        LayerRecord warm = rec;
+        warm.text = applyWarmSummary(rec.text);
+        fillTermFreq(&warm);
+        warm_.push_back(warm);
+        changed = true;
+    }
+    if (changed) {
+        hot_.swap(keptHot);
+    }
+    if (warm_.size() > kWarmMax) {
+        const std::size_t overflow = warm_.size() - kWarmMax;
+        std::vector<LayerRecord> packed(warm_.begin(),
+                                        warm_.begin() + static_cast<std::ptrdiff_t>(overflow));
+        LayerRecord cold;
+        cold.text = applyColdSummary(packed);
+        cold.emotionalWeight = packed.front().emotionalWeight;
+        cold.bornTurn = packed.front().bornTurn;
+        cold.appearanceID = packed.front().appearanceID;
+        cold.speakerId = packed.front().speakerId;
+        fillTermFreq(&cold);
+        cold_.push_back(cold);
+        warm_.erase(warm_.begin(),
+                    warm_.begin() + static_cast<std::ptrdiff_t>(overflow));
+        changed = true;
+    }
+    return changed;
+}
+
+bool MemoryBank::rewriteLayerFiles() const {
+    return rewriteLayerFile(layerFilePath("hot"), hot_) &&
+           rewriteLayerFile(layerFilePath("warm"), warm_) &&
+           rewriteLayerFile(layerFilePath("cold"), cold_);
+}
+
+bool MemoryBank::rewriteLayerFile(const std::string& path,
+                                 const std::vector<LayerRecord>& records) const {
+    std::ofstream out(path.c_str(), std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        out << formatWeight(records[i].emotionalWeight) << "|"
+            << records[i].bornTurn << "|" << records[i].appearanceID << "|"
+            << records[i].speakerId << "|" << records[i].text << "\n";
+        if (!out) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool MemoryBank::loadLayerFile(const std::string& path, std::vector<LayerRecord>* records) {
+    if (records == nullptr) {
+        return false;
+    }
+    records->clear();
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) {
+        return false;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::string cleaned = trim(line);
+        if (cleaned.empty()) {
+            continue;
+        }
+        LayerRecord rec;
+        rec.emotionalWeight = 0.2;
+        rec.bornTurn = 0;
+        std::vector<std::string> parts;
+        std::size_t start = 0;
+        for (int i = 0; i < 4; ++i) {
+            const std::size_t bar = cleaned.find('|', start);
+            if (bar == std::string::npos) {
+                parts.clear();
+                break;
+            }
+            parts.push_back(cleaned.substr(start, bar - start));
+            start = bar + 1;
+        }
+        if (parts.size() == 4) {
+            std::istringstream wss(parts[0]);
+            wss >> rec.emotionalWeight;
+            std::istringstream tss(parts[1]);
+            tss >> rec.bornTurn;
+            rec.appearanceID = parts[2];
+            rec.speakerId = parts[3];
+            rec.text = cleaned.substr(start);
+        } else {
+            const std::size_t first = cleaned.find('|');
+            const std::size_t second =
+                first == std::string::npos ? std::string::npos : cleaned.find('|', first + 1);
+            if (first != std::string::npos && second != std::string::npos) {
+                std::istringstream wss(cleaned.substr(0, first));
+                wss >> rec.emotionalWeight;
+                std::istringstream tss(cleaned.substr(first + 1, second - first - 1));
+                tss >> rec.bornTurn;
+                rec.text = cleaned.substr(second + 1);
+            } else {
+                rec.text = cleaned;
+            }
+            rec.speakerId = speakerFromText(rec.text);
+        }
+        fillTermFreq(&rec);
+        records->push_back(rec);
+    }
+    return true;
+}
+
+void MemoryBank::rebuildLayersFromRecords() {
+    hot_.clear();
+    warm_.clear();
+    cold_.clear();
+    currentTurn_ = 0;
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+        addToHot(records_[i].text, 0.2, currentAppearance_, speakerFromText(records_[i].text));
+        compressLayers();
+    }
+}
+
+void MemoryBank::fillTermFreq(LayerRecord* record) const {
+    if (record == nullptr) {
+        return;
+    }
+    record->termFreq.clear();
+    const std::vector<std::string> tokens = extractIndexTokens(record->text);
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        record->termFreq[tokens[i]] += 1;
+    }
+}
+
+std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerRecord>& records,
+                                                     const std::string& query, int topK,
+                                                     Layer layer) const {
+    std::vector<Hit> hits;
+    if (topK <= 0 || query.empty() || records.empty()) {
+        return hits;
+    }
+    const std::vector<std::string> tokens = extractIndexTokens(query);
+    if (tokens.empty()) {
+        return hits;
+    }
+    std::map<int, int> scores;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const int weight = tokenWeight(tokens[i]);
+        for (std::size_t j = 0; j < records.size(); ++j) {
+            std::map<std::string, int>::const_iterator freqIt =
+                records[j].termFreq.find(tokens[i]);
+            if (freqIt == records[j].termFreq.end()) {
+                continue;
+            }
+            scores[static_cast<int>(j)] += freqIt->second * weight;
+        }
+    }
+    std::vector<std::pair<int, int> > ranked;
+    for (std::map<int, int>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
+        if (it->second > 0) {
+            ranked.push_back(std::make_pair(it->second, it->first));
+        }
+    }
+    std::sort(ranked.begin(), ranked.end(),
+              [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+                  if (a.first != b.first) {
+                      return a.first > b.first;
+                  }
+                  return a.second < b.second;
+              });
+    const int limit = std::min(topK, static_cast<int>(ranked.size()));
+    hits.reserve(static_cast<std::size_t>(limit));
+    for (int i = 0; i < limit; ++i) {
+        Hit hit;
+        const LayerRecord& rec =
+            records[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].second)];
+        hit.text = rec.text;
+        hit.role = role_;
+        hit.score = ranked[static_cast<std::size_t>(i)].first;
+        hit.layer = layer;
+        hit.layerLabel = layerLabel(layer);
+        hit.emotionalWeight = rec.emotionalWeight;
+        hit.appearanceID = rec.appearanceID;
+        hit.speakerId = rec.speakerId;
+        hits.push_back(hit);
+    }
+    return hits;
+}
+
+bool MemoryBank::isSpeakerTag(const std::string& role) {
+    return role == "user" || role == "assistant";
+}
+
+void MemoryBank::indexRecord(const std::string& text) {
+    const std::vector<std::string> tokens = extractIndexTokens(text);
+    Record record;
+    record.text = text;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        record.termFreq[tokens[i]] += 1;
+    }
+    const int recordId = static_cast<int>(records_.size());
+    records_.push_back(record);
+    for (std::map<std::string, int>::const_iterator it = record.termFreq.begin();
+         it != record.termFreq.end(); ++it) {
+        std::vector<int>& posting = invertedIndex_[it->first];
+        if (posting.empty() || posting.back() != recordId) {
+            posting.push_back(recordId);
+        }
+    }
+}
+
+std::vector<std::string> MemoryBank::extractIndexTokens(const std::string& text) const {
+    const Tokenizer::Result result = tokenizer_.tokenize(text);
+    std::vector<std::string> tokens;
+    tokens.reserve(result.allTokens.size());
+    for (std::size_t i = 0; i < result.allTokens.size(); ++i) {
+        if (isMeaningfulToken(result.allTokens[i])) {
+            tokens.push_back(result.allTokens[i]);
+        }
+    }
+    return tokens;
+}
+
+std::string MemoryBank::layerFilePath(const char* suffix) const {
+    return joinPath(directory_, "memory_bank_" + role_ + "." + suffix + ".txt");
+}
+
+std::string MemoryBank::trim(const std::string& text) {
+    const std::string space = " \t\r\n";
+    const std::size_t start = text.find_first_not_of(space);
+    if (start == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t end = text.find_last_not_of(space);
+    return text.substr(start, end - start + 1);
+}
+
+bool MemoryBank::isMeaningfulToken(const std::string& token) {
+    if (token.empty() || stopTokens().count(token) != 0) {
+        return false;
+    }
+    bool allSymbol = true;
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        if (!isAsciiPunctuationOrSpace(static_cast<unsigned char>(token[i]))) {
+            allSymbol = false;
+            break;
+        }
+    }
+    if (allSymbol) {
+        return false;
+    }
+    return containsAlnumOrCjk(token);
+}
+
+int MemoryBank::tokenWeight(const std::string& token) {
+    return Tokenizer::splitUtf8Chars(token).size() == 2 ? 3 : 1;
+}
+
+std::string MemoryBank::joinPath(const std::string& directory, const std::string& fileName) {
+    if (directory.empty() || directory == ".") {
+        return fileName;
+    }
+    const char last = directory[directory.size() - 1];
+    if (last == '/' || last == '\\') {
+        return directory + fileName;
+    }
+    return directory + "/" + fileName;
+}
+
+std::string MemoryBank::extractQuoted(const std::string& text, std::size_t from) {
+    const std::size_t colon = text.find(':', from);
+    if (colon == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t firstQuote = text.find('"', colon + 1);
+    if (firstQuote == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t secondQuote = text.find('"', firstQuote + 1);
+    if (secondQuote == std::string::npos) {
+        return std::string();
+    }
+    return text.substr(firstQuote + 1, secondQuote - firstQuote - 1);
+}
+
+std::string MemoryBank::truncateUtf8(const std::string& text, std::size_t maxChars) {
+    const std::string clamped = clampUtf8Chars(text, maxChars);
+    if (clamped.size() == text.size()) {
+        return text;
+    }
+    return clamped + "…";
+}
+
+std::string MemoryBank::clampUtf8Chars(const std::string& text, std::size_t maxChars) {
+    const std::vector<std::string> chars = Tokenizer::splitUtf8Chars(text);
+    if (chars.size() <= maxChars) {
+        return text;
+    }
+    std::string out;
+    for (std::size_t i = 0; i < maxChars; ++i) {
+        out += chars[i];
+    }
+    return out;
+}
+
+std::string MemoryBank::summarizeWarm(const std::string& text) {
+    return truncateUtf8(text, 24);
+}
+
+std::string MemoryBank::summarizeCold(const std::vector<LayerRecord>& records) {
+    std::string joined;
+    const std::size_t limit = std::min<std::size_t>(3, records.size());
+    for (std::size_t i = 0; i < limit; ++i) {
+        if (i > 0) {
+            joined += "；";
+        }
+        joined += truncateUtf8(records[i].text, 12);
+    }
+    if (joined.empty()) {
+        return "一段模糊的旧事。";
+    }
+    return "曾记得：" + joined + "。";
+}
+
+std::string MemoryBank::applyWarmSummary(const std::string& text) const {
+    if (enableLlmSummary_ && warmSummarizer_) {
+        const std::string summarized = warmSummarizer_(text);
+        if (!summarized.empty()) {
+            return clampUtf8Chars(summarized,
+                                  static_cast<std::size_t>(kWarmSummaryCharLimit));
+        }
+    }
+    return summarizeWarm(text);
+}
+
+std::string MemoryBank::applyColdSummary(const std::vector<LayerRecord>& records) const {
+    std::string packed;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        if (i > 0) {
+            packed += "；";
+        }
+        packed += records[i].text;
+    }
+    if (enableLlmSummary_ && coldSummarizer_) {
+        const std::string summarized = coldSummarizer_(packed);
+        if (!summarized.empty()) {
+            return clampUtf8Chars(summarized, static_cast<std::size_t>(kColdCharLimit));
+        }
+    }
+    return summarizeCold(records);
+}
+
+int MemoryBank::retentionWindow(double weight) {
+    int window = kHotWindow;
+    if (weight >= kHighWeight) {
+        window += kHighWeightBonus;
+    }
+    return window;
+}
+
+std::string MemoryBank::speakerFromText(const std::string& text) {
+    const std::size_t colon = text.find(": ");
+    if (colon == std::string::npos || colon == 0 || colon > 24) {
+        return std::string();
+    }
+    return sanitizeRole(text.substr(0, colon));
+}
+
+std::string MemoryBank::joinPrefixed(const std::vector<std::string>& lines, Layer) {
+    std::string out;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) {
+            out += "；";
+        }
+        out += lines[i];
+    }
+    return out;
+}
+
+int MemoryBank::parseLeadingInt(const std::string& text, bool* ok) {
+    if (ok != nullptr) {
+        *ok = false;
+    }
+    if (text.empty()) {
+        return 0;
+    }
+    int sign = 1;
+    std::size_t i = 0;
+    if (text[0] == '-') {
+        sign = -1;
+        ++i;
+    }
+    if (i >= text.size() || std::isdigit(static_cast<unsigned char>(text[i])) == 0) {
+        return 0;
+    }
+    int value = 0;
+    for (; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (std::isdigit(c) == 0) {
+            break;
+        }
+        value = value * 10 + (c - '0');
+    }
+    if (ok != nullptr) {
+        *ok = true;
+    }
+    return value * sign;
+}
+
+bool MemoryBank::isAllowedSpeaker(const std::string& role) const {
+    return isSpeakerTag(role) || role == role_ || role == currentSpeaker_ ||
+           role == "player";
+}

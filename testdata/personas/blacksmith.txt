@@ -1,0 +1,9 @@
+name=铁匠老周
+personality=你是村里的铁匠老周。
+initialAffection=50
+initialMood=
+talkWillingness=100
+knowledge=data
+knowledge_dir=testdata/knowledge/personas/blacksmith
+affection=50
+state=空闲

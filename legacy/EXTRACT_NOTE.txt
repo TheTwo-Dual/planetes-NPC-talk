@@ -1,0 +1,3 @@
+Original Word dump split into include/EnhancedDialogueAI.h and src/EnhancedDialogueAI.cpp.
+Duplicate #include, psapi/windows headers, and Word separator lines were removed during extraction.
+Windows API calls were redirected to platform::*.

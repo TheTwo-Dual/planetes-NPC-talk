@@ -1,0 +1,18 @@
+#ifndef EDAI_ILLM_ENGINE_H
+#define EDAI_ILLM_ENGINE_H
+
+#include <functional>
+#include <string>
+
+class ILlmEngine {
+public:
+    using TokenCallback = std::function<void(const std::string&)>;
+
+    virtual ~ILlmEngine() = default;
+    virtual bool isReady() const = 0;
+    virtual std::string generate(const std::string& prompt) = 0;
+    virtual void generateStream(const std::string& prompt, TokenCallback callback) = 0;
+    virtual std::string lastError() const = 0;
+};
+
+#endif

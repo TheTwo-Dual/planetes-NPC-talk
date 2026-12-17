@@ -1,0 +1,14 @@
+name=农民老汉
+age=45
+occupation=农民
+personality=说话朴实，只关心地里的庄稼和天气
+intellect=目不识丁
+knowledgeScope=只懂农活和天气
+attitude=谦逊友善
+initialAffection=50
+initialMood=
+talkWillingness=100
+knowledge=data
+knowledge_dir=testdata/knowledge/personas/farmer
+affection=50
+state=空闲
