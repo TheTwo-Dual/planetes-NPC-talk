@@ -115,6 +115,12 @@ public:
     std::string formatRelations(const std::string& target,
                                 int tokenBudget = 120) const;
     bool observePlayerTurn(const std::string& userInput);
+    bool observeTurn(const std::string& target, const std::string& userInput);
+    bool recordScheduleEvent(const std::string& text, const std::string& gameTime,
+                             const std::string& location, double importance = 0.5);
+    bool recordOverheard(const std::string& speakerId, const std::string& text,
+                         const std::string& topic, const std::string& gameTime,
+                         const std::string& location, double confidence = 0.45);
 
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
@@ -204,7 +210,7 @@ private:
     std::vector<LayerRecord> warm_;
     std::vector<LayerRecord> cold_;
     int currentTurn_;
-    int lastObservedTurn_;
+    std::map<std::string, int> lastObservedTurns_;
     std::uint64_t revision_;
     bool enableLlmSummary_;
     std::function<std::string(const std::string&)> warmSummarizer_;

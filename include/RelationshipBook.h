@@ -30,6 +30,8 @@ public:
                 int grudgeDelta, const std::string& note, int turn);
     bool applyTurn(const std::string& userInput, const std::string& assistantReply,
                    int turn);
+    bool applyTurnFor(const std::string& target, const std::string& userInput,
+                      const std::string& assistantReply, int turn);
 
     std::string formatForPrompt(const std::string& target,
                                 int tokenBudget = 120) const;

@@ -398,7 +398,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
         const int factBudget = std::min(180, std::max(60, budget.memory / 2));
         factBlock = memoryBank_->formatFacts(userInput, 4, factBudget);
-        relationBlock = memoryBank_->formatRelations("player", 120);
+        const std::string relationTarget =
+            partner_.id.empty() ? std::string("player") : partner_.id;
+        relationBlock = memoryBank_->formatRelations(relationTarget, 120);
     }
 
     std::string lifeBlock = formatLifeMemories(persona, userInput, 3, 160);

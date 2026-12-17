@@ -66,7 +66,6 @@ MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
                      directory.empty() ? std::string(".") : directory),
       currentSpeaker_("player"),
       currentTurn_(0),
-      lastObservedTurn_(0),
       revision_(0),
       enableLlmSummary_(false) {
     if (role_.empty()) {
@@ -90,7 +89,7 @@ bool MemoryBank::load() {
     facts_.load();
     relationships_.load();
     currentTurn_ = 0;
-    lastObservedTurn_ = 0;
+    lastObservedTurns_.clear();
     ++revision_;
     std::ifstream in(filePath_.c_str());
     if (in.is_open()) {
@@ -305,16 +304,71 @@ std::string MemoryBank::formatRelations(const std::string& target,
 }
 
 bool MemoryBank::observePlayerTurn(const std::string& userInput) {
+    return observeTurn("player", userInput);
+}
+
+bool MemoryBank::observeTurn(const std::string& target, const std::string& userInput) {
     const int turn = std::max(1, currentTurn_ + 1);
-    if (turn <= lastObservedTurn_) {
+    const std::string key = trim(target).empty() ? std::string("player") : trim(target);
+    const auto observed = lastObservedTurns_.find(key);
+    if (observed != lastObservedTurns_.end() && turn <= observed->second) {
         return false;
     }
-    lastObservedTurn_ = turn;
-    const bool changed = relationships_.applyTurn(userInput, std::string(), turn);
+    lastObservedTurns_[key] = turn;
+    const bool changed =
+        relationships_.applyTurnFor(key, userInput, std::string(), turn);
     if (changed) {
         ++revision_;
     }
     return changed;
+}
+
+bool MemoryBank::recordScheduleEvent(const std::string& text,
+                                     const std::string& gameTime,
+                                     const std::string& location,
+                                     double importance) {
+    MemoryEvent event;
+    event.text = text;
+    event.speakerId = role_;
+    event.eventType = "schedule";
+    event.gameTime = gameTime;
+    event.location = location;
+    event.importance = importance;
+    return appendEvent(event);
+}
+
+bool MemoryBank::recordOverheard(const std::string& speakerId,
+                                 const std::string& text,
+                                 const std::string& topic,
+                                 const std::string& gameTime,
+                                 const std::string& location,
+                                 double confidence) {
+    const std::string speaker = trim(speakerId).empty() ? "someone" : trim(speakerId);
+    MemoryEvent event;
+    event.text = "旁听到 " + speaker + ": " + text;
+    event.speakerId = speaker;
+    event.eventType = "overheard";
+    event.gameTime = gameTime;
+    event.location = location;
+    event.importance = 0.35;
+    const bool appended = appendEvent(event);
+
+    MemoryFacts::Fact fact;
+    fact.subject = speaker;
+    fact.predicate = "knowledge";
+    fact.object = trim(topic).empty() ? text : topic;
+    fact.text = "你听" + speaker + "说：" + text;
+    fact.source = "rumor";
+    fact.confidence = std::min(0.8, std::max(0.1, confidence));
+    fact.importance = 0.45;
+    fact.turn = std::max(1, currentTurn_);
+    fact.gameTime = gameTime;
+    fact.location = location;
+    const bool stored = facts_.addOrUpdate(fact);
+    if (appended || stored) {
+        ++revision_;
+    }
+    return appended || stored;
 }
 
 bool MemoryBank::writeImpression(int turn) {
@@ -825,7 +879,7 @@ void MemoryBank::clear() {
     facts_.clear();
     relationships_.clear();
     currentTurn_ = 0;
-    lastObservedTurn_ = 0;
+    lastObservedTurns_.clear();
     ++revision_;
     std::ofstream out(filePath_.c_str(), std::ios::trunc);
     std::ofstream hotOut(layerFilePath("hot").c_str(), std::ios::trunc);

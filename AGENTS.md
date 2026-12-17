@@ -90,9 +90,15 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   leaving contradictory active facts; rumors never supersede witnessed facts.
 - `RelationshipBook` is the per-target trust/debt/grudge ledger
   (`relationship_<role>.txt`). `ResponseGenerator` calls
-  `MemoryBank::observePlayerTurn` before prompt assembly, so the current reply
-  already sees the relationship change; `recordTurnFacts` handles facts and the
+  `MemoryBank::observeTurn` with `PromptBuilder::dialoguePartner().id` before
+  prompt assembly, so the current reply already sees the relationship change;
+  empty ids fall back to `player`. `recordTurnFacts` handles facts and the
   periodic `impression` fact, not a second relationship update.
+- `MemoryBank::recordScheduleEvent` writes `eventType=schedule` events with
+  location/game time. `recordOverheard` writes an `eventType=overheard` event
+  plus a `subject=<speaker>`, `predicate=knowledge`, `source=rumor` fact whose
+  text starts with `你听<speaker>说`. Phase 3 currently records one-hop gossip;
+  propagation and scheduling remain future work.
 - `ResponseGenerator::emitMemoryWriteback` calls `appendEvent` and then
   `MemoryBank::recordTurnFacts`, so rule extraction runs on every successful
   reply. `AddItem` and `StartQuest` also write facts directly.
@@ -139,6 +145,10 @@ and `MemoryBank::recordTurnFacts`.
 `stage30_relationship_test` covers trust/debt/grudge deltas, relationship
 persistence and prompt formatting, pre-prompt observation, fact supersession,
 rumor separation, and periodic `impression` facts.
+
+`stage31_phase3_memory_test` covers NPC-to-NPC relationship targets, schedule
+event metadata, one-hop overheard gossip, attribution/source preservation, and
+persistence across `flush`/`load`.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,

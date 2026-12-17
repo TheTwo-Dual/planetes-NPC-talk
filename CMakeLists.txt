@@ -263,6 +263,9 @@ target_link_libraries(stage29_memory_facts_test PRIVATE memory_bank)
 add_executable(stage30_relationship_test tests/stage30_relationship_test.cpp)
 target_link_libraries(stage30_relationship_test PRIVATE memory_bank)
 
+add_executable(stage31_phase3_memory_test tests/stage31_phase3_memory_test.cpp)
+target_link_libraries(stage31_phase3_memory_test PRIVATE memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -310,6 +313,7 @@ set(EDAI_TEST_TARGETS
     stage28_memory_event_eval_test
     stage29_memory_facts_test
     stage30_relationship_test
+    stage31_phase3_memory_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

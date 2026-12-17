@@ -2,7 +2,7 @@
 
 这份文档说明《Planetes》NPC 的“角色记忆”怎么实现。角色记忆指 NPC 自己的人生记忆：他经历过什么、认识谁、欠了谁、答应过什么、把什么东西放在了哪里。它不是玩家互动日志，也不是聊天窗口的替代品。
 
-Phase 1 和 Phase 2 已实现。Phase 3 是后续计划，接口会尽量保持兼容。
+Phase 1 和 Phase 2 已实现。Phase 3 已落地基础接口（日程事件、旁听、NPC 对 NPC 关系），完整的日程调度和传闻网络仍是后续计划。
 
 ## 1. 设计目标
 
@@ -252,34 +252,65 @@ expect_grudge=0
 
 ## 5. Phase 3：NPC 对 NPC 与模拟事件
 
-### 5.1 日程事件写入记忆
+Phase 3 先落地三个基础入口，让运行时可以把“NPC 自己经历的事”写进记忆；完整的日程调度器和传闻传播网络不在这一阶段。
 
-- 每个 NPC 有日程表：打铁、去市集、守夜、回家。
-- 日程事件按时间写入事件记忆，带 `eventType=schedule`、`location`、`gameTime`。
-- 玩家不在场时发生的事，NPC 仍然“经历过”，但只有相关 NPC 能记住。
+### 5.1 日程事件
 
-### 5.2 旁听与传闻传播
+`MemoryBank::recordScheduleEvent(text, gameTime, location, importance)` 写入一条事件：
 
-- 玩家和 A 的对话，如果 B 在同一地点，B 可以生成一条 `heard` 事实。
-- 传闻按关系网络传播：A 告诉 B，B 的事实 `source=rumor`，并记录 `from=A`。
-- 传播有衰减：每传一手，`confidence` 下降，文本可能被压缩。
-- Prompt 里明确写“你听 A 说”，避免 NPC 把传闻当亲历。
+```text
+eventType=schedule
+speakerId=<当前 NPC>
+text=去市集买铁
+gameTime=第2天清晨
+location=市集
+```
+
+- 日程事件进入 hot/warm/cold 事件层，不走事实层。
+- 玩家不在场时发生的事，NPC 仍然“经历过”；只有当前 NPC 的 `MemoryBank` 会写入。
+- 调度器负责决定“什么时候发生什么”，`MemoryBank` 只负责记住已经发生的事。
+
+### 5.2 旁听与传闻
+
+`MemoryBank::recordOverheard(speakerId, text, topic, gameTime, location, confidence)`：
+
+- 事件层写一条 `eventType=overheard`，文本带“旁听到 <speaker>: ...”。
+- 事实层写一条 `subject=<speaker>`、`predicate=knowledge` 的事实。
+- 事实的 `source=rumor`，`confidence` 由调用方传入并夹在 0.1–0.8。
+- 文本写成“你听<speaker>说：...”，Prompt 会放进“不确定”区，避免 NPC 把旁听当成亲历。
+
+当前版本只记录一手旁听，不自动向其他 NPC 传播。传播链、每传一手降低置信度、记录 `from=A` 属于后续工作。
 
 ### 5.3 NPC 对 NPC 的关系
 
-- NPC 之间也有 trust/debt/grudge。
-- 玩家可以在 NPC 之间传话、挑拨、还债，事实层记录谁对谁做了什么。
+`RelationshipBook` 的 target 不限于 `player`：
+
+```cpp
+bank.observeTurn("npc:mayor", "谢谢你帮我修好了屋顶。");
+bank.relation("npc:mayor").trust;  // +1
+```
+
+- `MemoryBank::observeTurn(target, userInput)` 按对象更新关系，并用 `lastObservedTurns_` 防止同一对象同一回合重复累计。
+- `ResponseGenerator` 从 `PromptBuilder::dialoguePartner().id` 取当前对话对象；为空时回退到 `player`。
+- `PromptBuilder` 注入 `【你对<target>的关系】`，所以 NPC 对玩家和 NPC 对 NPC 使用同一套账本。
 - 对话生成时只注入当前 NPC 自己记得的版本，不注入“上帝视角”。
 
-### 5.4 向量检索
+### 5.4 后续工作
 
-Phase 1/2 的检索是词法匹配，够用且可解释。出现以下情况再考虑向量检索：
+- 日程调度器：按时间触发 `recordScheduleEvent`，并支持“玩家是否在场”。
+- 传闻网络：A 告诉 B 时自动复制事实、记录来源、降低置信度、避免回传死循环。
+- 关系事件：把“谁帮了谁、谁骗了谁”写成结构化事件，而不只靠关键词。
+- 向量检索：Phase 1/2/3 的检索仍是词法匹配；事实数量很大或需要同义召回时再引入向量层。向量只做召回，状态、来源、冲突规则仍由结构化层决定。
 
-- 事实数量超过几千条，词法召回明显不够。
-- 需要跨语言或同义改写检索。
-- 需要按语义相似度而不是关键词找“旧怨”。
+### 5.5 代码位置
 
-向量检索只作为召回层，事实状态、来源、冲突规则仍然由结构化层决定。
+| 文件 | 作用 |
+| --- | --- |
+| `src/MemoryBank.cpp` | `observeTurn`、`recordScheduleEvent`、`recordOverheard` |
+| `src/RelationshipBook.cpp` | `applyTurnFor`，按对象更新关系 |
+| `src/ResponseGenerator.cpp` | 用当前对话对象更新关系 |
+| `src/PromptBuilder.cpp` | 按当前对话对象注入关系块 |
+| `tests/stage31_phase3_memory_test.cpp` | NPC 关系、日程、旁听、持久化 |
 
 ## 6. 不做什么
 
@@ -320,3 +351,11 @@ Phase 2 的验收标准：
 - 单值事实出现新版本时，旧版本状态为 `superseded`，不再进入 active 检索。
 - 传闻不能覆盖亲眼所见。
 - 每 10 回合生成一条 `impression` 事实。
+
+Phase 3 基础接口的验收标准：
+
+- `recordScheduleEvent` 写入的事件带 `eventType=schedule`、地点和时间。
+- `recordOverheard` 同时写入 `overheard` 事件和 `source=rumor` 的 knowledge 事实。
+- 旁听事实的文本带“你听<speaker>说”，不会被当成亲眼所见。
+- `observeTurn("npc:mayor", ...)` 只改 NPC 对市长的关系，不改玩家关系。
+- 关系、日程和旁听事实在 `flush`/`load` 后仍然存在。

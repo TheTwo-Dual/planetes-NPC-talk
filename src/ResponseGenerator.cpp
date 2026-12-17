@@ -297,7 +297,10 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     }
 
     if (memoryBank_ != nullptr) {
-        memoryBank_->observePlayerTurn(userInput);
+        const std::string target = promptBuilder_.dialoguePartner().id.empty()
+                                       ? "player"
+                                       : promptBuilder_.dialoguePartner().id;
+        memoryBank_->observeTurn(target, userInput);
     }
 
     // ---- Step 7/10 Prompt 拼装（PromptBuilder）---------------------------

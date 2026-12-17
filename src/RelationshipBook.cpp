@@ -162,6 +162,12 @@ bool RelationshipBook::adjust(const std::string& target, int trustDelta,
 
 bool RelationshipBook::applyTurn(const std::string& userInput,
                                  const std::string& assistantReply, int turn) {
+    return applyTurnFor("player", userInput, assistantReply, turn);
+}
+
+bool RelationshipBook::applyTurnFor(const std::string& target,
+                                    const std::string& userInput,
+                                    const std::string& assistantReply, int turn) {
     int trustDelta = 0;
     int debtDelta = 0;
     int grudgeDelta = 0;
@@ -191,7 +197,7 @@ bool RelationshipBook::applyTurn(const std::string& userInput,
     }
 
     const std::string note = firstChars(trim(userInput), 24);
-    return adjust("player", trustDelta, debtDelta, grudgeDelta, note, turn);
+    return adjust(target, trustDelta, debtDelta, grudgeDelta, note, turn);
 }
 
 std::string RelationshipBook::formatForPrompt(const std::string& target,
