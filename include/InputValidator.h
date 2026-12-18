@@ -29,8 +29,13 @@ public:
     // In-character refusal used when the hard intercept fires.
     static std::string securityRefusal(const std::string& personaName);
 
+    // Replaces ChatML special tokens so untrusted text cannot close the
+    // system block. Exposed for prompt builders that bypass validate().
+    static std::string neutralizeChatMl(const std::string& input);
+
 private:
     static bool isAsciiControl(unsigned char byte);
+    static std::size_t utf8Length(const std::string& input);
     static std::string stripControls(const std::string& input);
     static std::string trim(const std::string& input);
 };

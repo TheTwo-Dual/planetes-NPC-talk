@@ -1,6 +1,7 @@
 #include "IntentClassifier.h"
 
 #include "ActionParser.h"
+#include "InputValidator.h"
 #include "MemoryBank.h"
 
 IntentClassifier::IntentClassifier() : engine_(nullptr) {}
@@ -17,12 +18,15 @@ ILlmEngine* IntentClassifier::engine() const {
 
 std::string IntentClassifier::buildPrompt(const std::string& userInput) {
     return "<|im_start|>system\n"
-           "判断玩家是否需要触发工具：start_quest / add_item / search_memory。\n"
-           "不需要则输出 NONE。\n"
-           "需要则只输出 JSON。\n"
+           "判断玩家是否需要触发工具。只输出下面四种结果之一，不要解释：\n"
+           "NONE\n"
+           "{\"action\":\"search_memory\",\"query\":\"检索关键词\"}\n"
+           "{\"action\":\"add_item\",\"item\":\"物品名\"}\n"
+           "{\"action\":\"start_quest\",\"quest\":\"任务名\"}\n"
+           "不需要工具时输出 NONE；需要工具时只输出一个 JSON 对象，字段值不能为空。\n"
            "<|im_end|>\n"
            "<|im_start|>user\n" +
-           userInput +
+           InputValidator::neutralizeChatMl(userInput) +
            "\n<|im_end|>\n"
            "<|im_start|>assistant\n";
 }

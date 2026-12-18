@@ -15,6 +15,9 @@ struct ScenarioTurn {
     std::vector<std::string> expectContains;
     std::vector<std::string> expectNotContains;
     std::vector<std::string> expectPromptContains;
+    std::vector<std::string> expectFact;
+    std::vector<std::string> expectNoFact;
+    std::vector<std::string> expectFactStatus;
     int expectActionTool = -1;
     std::string expectActionItem;
     int expectQuestTool = -1;
@@ -22,6 +25,9 @@ struct ScenarioTurn {
     int expectMemoryTool = -1;
     std::string expectToolQuery;
     int expectAffection = -1;
+    int expectTrust = -999;
+    int expectRelationDebt = -999;
+    int expectGrudge = -999;
 };
 
 struct Scenario {
@@ -29,6 +35,8 @@ struct Scenario {
     std::string personaPath;
     bool enableTools = false;
     int affection = -1;
+    std::string gameTime;
+    std::string location;
     std::vector<std::pair<std::string, std::string>> seedMemory;
     std::vector<ScenarioTurn> turns;
 };
@@ -53,7 +61,11 @@ struct ScenarioTurnResult {
     std::string questName;
     bool usedMemoryTool = false;
     std::string toolQuery;
+    std::vector<std::string> facts;
     int affection = 0;
+    int trust = 0;
+    int relationDebt = 0;
+    int grudge = 0;
 };
 
 struct ScenarioResult {

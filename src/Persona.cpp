@@ -66,6 +66,7 @@ void Persona::resetFields() {
     fear_.clear();
     tabooTopics_.clear();
     relationships_.clear();
+    lifeMemories_.clear();
     mood_.clear();
     intellect_.clear();
     knowledgeScope_.clear();
@@ -152,6 +153,9 @@ bool Persona::save(const std::string& configPath) const {
     }
     if (!relationships_.empty()) {
         out << "relationships=" << relationships_ << "\n";
+    }
+    for (std::size_t i = 0; i < lifeMemories_.size(); ++i) {
+        out << "life_memory=" << lifeMemories_[i] << "\n";
     }
     if (!intellect_.empty()) {
         out << "intellect=" << intellect_ << "\n";
@@ -394,6 +398,10 @@ const std::string& Persona::appearanceID() const {
     return appearanceID_;
 }
 
+const std::vector<std::string>& Persona::lifeMemories() const {
+    return lifeMemories_;
+}
+
 std::string Persona::systemPrompt() const {
     if (!personality_.empty()) {
         return personality_;
@@ -589,6 +597,9 @@ std::string Persona::formatFields() const {
     oss << "fear=" << fear_ << "\n";
     oss << "tabooTopics=" << tabooTopics_ << "\n";
     oss << "relationships=" << relationships_ << "\n";
+    for (std::size_t i = 0; i < lifeMemories_.size(); ++i) {
+        oss << "life_memory=" << lifeMemories_[i] << "\n";
+    }
     oss << "intellect=" << intellect_ << "\n";
     oss << "knowledgeScope=" << knowledgeScope_ << "\n";
     oss << "attitude=" << attitude_ << "\n";
@@ -671,6 +682,12 @@ bool Persona::applyKeyValue(const std::string& key, const std::string& value, bo
     }
     if (normalized == "relationships") {
         relationships_ = value;
+        return true;
+    }
+    if (normalized == "lifememory" || normalized == "lifememories") {
+        if (!value.empty()) {
+            lifeMemories_.push_back(value);
+        }
         return true;
     }
     if (normalized == "intellect") {

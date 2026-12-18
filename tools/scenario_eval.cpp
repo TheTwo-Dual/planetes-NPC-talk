@@ -104,7 +104,17 @@ bool writeJsonReport(const std::string& path,
                 << ", \"questName\": \"" << jsonEscape(turn.questName)
                 << "\", \"usedMemoryTool\": " << (turn.usedMemoryTool ? "true" : "false")
                 << ", \"toolQuery\": \"" << jsonEscape(turn.toolQuery)
-                << "\", \"affection\": " << turn.affection << "}";
+                << "\", \"facts\": [";
+            for (std::size_t k = 0; k < turn.facts.size(); ++k) {
+                if (k != 0) {
+                    out << ", ";
+                }
+                out << "\"" << jsonEscape(turn.facts[k]) << "\"";
+            }
+            out << "], \"affection\": " << turn.affection
+                << ", \"trust\": " << turn.trust
+                << ", \"relationDebt\": " << turn.relationDebt
+                << ", \"grudge\": " << turn.grudge << "}";
         }
         out << "]}";
         if (i + 1 < results.size()) {
@@ -143,14 +153,16 @@ void writeSftLines(std::ostream& out, const Scenario& scenario,
         if (scenario.enableTools) {
             const std::string intentCompletion =
                 turn.intentReply.empty() ? "NONE" : turn.intentReply;
-            out << "{\"kind\": \"intent\", \"scenario\": \"" << jsonEscape(scenario.name)
+            out << "{\"schema\": \"planetes.npc.v1\", \"kind\": \"intent\", "
+                << "\"scenario\": \"" << jsonEscape(scenario.name)
                 << "\", \"turn\": " << (i + 1)
                 << ", \"persona\": \"" << jsonEscape(persona)
                 << "\", \"prompt\": \"" << jsonEscape(IntentClassifier::buildPrompt(turn.user))
                 << "\", \"completion\": \"" << jsonEscape(intentCompletion)
                 << "\"}\n";
         }
-        out << "{\"kind\": \"dialogue\", \"scenario\": \"" << jsonEscape(scenario.name)
+        out << "{\"schema\": \"planetes.npc.v1\", \"kind\": \"dialogue\", "
+            << "\"scenario\": \"" << jsonEscape(scenario.name)
             << "\", \"turn\": " << (i + 1)
             << ", \"persona\": \"" << jsonEscape(persona)
             << "\", \"tools\": " << (scenario.enableTools ? "true" : "false")

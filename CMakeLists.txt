@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(EnhancedDialogueAI VERSION 0.1.0 LANGUAGES CXX)
+project(EnhancedDialogueAI VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,7 @@ target_link_libraries(stage2_knowledgebase_test PRIVATE knowledge_base)
 
 add_library(dialogue_memory STATIC src/DialogueMemory.cpp)
 target_include_directories(dialogue_memory PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(dialogue_memory PUBLIC input_validator)
 
 add_executable(stage6_memory_test tests/stage6_memory_test.cpp)
 target_link_libraries(stage6_memory_test PRIVATE dialogue_memory)
@@ -63,9 +64,9 @@ target_include_directories(lorebook PUBLIC ${CMAKE_SOURCE_DIR}/include)
 add_executable(stage8_lorebook_test tests/stage8_lorebook_test.cpp)
 target_link_libraries(stage8_lorebook_test PRIVATE lorebook)
 
-add_library(memory_bank STATIC src/MemoryBank.cpp)
+add_library(memory_bank STATIC src/MemoryBank.cpp src/MemoryFacts.cpp src/RelationshipBook.cpp)
 target_include_directories(memory_bank PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(memory_bank PUBLIC tokenizer)
+target_link_libraries(memory_bank PUBLIC tokenizer input_validator)
 
 add_executable(stage9_memory_bank_test tests/stage9_memory_bank_test.cpp)
 target_link_libraries(stage9_memory_bank_test PRIVATE memory_bank)
@@ -112,7 +113,7 @@ add_library(llm STATIC
     src/JsonReply.cpp
 )
 target_include_directories(llm PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(llm PUBLIC knowledge_base dialogue_memory user_profile persona lorebook feature_flags memory_bank game_context action_parser)
+target_link_libraries(llm PUBLIC knowledge_base dialogue_memory user_profile persona lorebook feature_flags memory_bank game_context action_parser input_validator)
 
 if(EDAI_ENABLE_LLAMA)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt")
@@ -257,6 +258,21 @@ target_link_libraries(stage27_memory_context_test PRIVATE response_generator llm
 add_executable(stage28_memory_event_eval_test tests/stage28_memory_event_eval_test.cpp)
 target_link_libraries(stage28_memory_event_eval_test PRIVATE response_generator llm memory_bank intelligent_cache feature_flags knowledge_base game_context)
 
+add_executable(stage29_memory_facts_test tests/stage29_memory_facts_test.cpp)
+target_link_libraries(stage29_memory_facts_test PRIVATE memory_bank)
+
+add_executable(stage30_relationship_test tests/stage30_relationship_test.cpp)
+target_link_libraries(stage30_relationship_test PRIVATE memory_bank)
+
+add_executable(stage31_phase3_memory_test tests/stage31_phase3_memory_test.cpp)
+target_link_libraries(stage31_phase3_memory_test PRIVATE memory_bank)
+
+add_executable(stage32_schedule_gossip_test tests/stage32_schedule_gossip_test.cpp)
+target_link_libraries(stage32_schedule_gossip_test PRIVATE memory_bank)
+
+add_executable(stage33_relation_event_test tests/stage33_relation_event_test.cpp)
+target_link_libraries(stage33_relation_event_test PRIVATE memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -302,6 +318,11 @@ set(EDAI_TEST_TARGETS
     stage26_json_output_test
     stage27_memory_context_test
     stage28_memory_event_eval_test
+    stage29_memory_facts_test
+    stage30_relationship_test
+    stage31_phase3_memory_test
+    stage32_schedule_gossip_test
+    stage33_relation_event_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

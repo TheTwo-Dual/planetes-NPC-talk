@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://planetes.local/schemas/planetes.npc.v1.schema.json",
+  "title": "Planetes NPC v1 completion",
+  "description": "Canonical completion contract for fine-tuning data. The runtime parser is intentionally more tolerant; training data must use the shapes below.",
+  "oneOf": [
+    {"$ref": "#/$defs/dialogue"},
+    {"$ref": "#/$defs/intent"},
+    {"const": "NONE"}
+  ],
+  "$defs": {
+    "dialogue": {
+      "type": "object",
+      "required": ["action", "dialogue"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[^\\r\\n]*$",
+          "description": "Short action or expression. Empty string means no action."
+        },
+        "dialogue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\r\\n]+$",
+          "description": "Pure spoken dialogue, without action markers or JSON."
+        },
+        "emotion": {
+          "type": "string",
+          "enum": [
+            "平静",
+            "高兴",
+            "温和",
+            "担忧",
+            "忧虑",
+            "悲伤",
+            "愤怒",
+            "恐惧",
+            "惊讶",
+            "厌恶",
+            "疲惫",
+            "冷淡",
+            "谨慎",
+            "豪爽",
+            "为难",
+            "疑惑",
+            "沉重",
+            "不悦",
+            "回避",
+            "惋惜",
+            "尴尬"
+          ]
+        },
+        "state": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "gameTime": {"type": "string", "minLength": 1, "maxLength": 100},
+            "npcLocation": {"type": "string", "minLength": 1, "maxLength": 100},
+            "npcState": {"type": "string", "minLength": 1, "maxLength": 100},
+            "playerState": {"type": "string", "minLength": 1, "maxLength": 100},
+            "weather": {"type": "string", "minLength": 1, "maxLength": 100},
+            "lastEvent": {"type": "string", "minLength": 1, "maxLength": 200}
+          }
+        }
+      }
+    },
+    "intent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "query"],
+          "additionalProperties": false,
+          "properties": {
+            "action": {"const": "search_memory"},
+            "query": {"type": "string", "minLength": 1, "maxLength": 100}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["action", "item"],
+          "additionalProperties": false,
+          "properties": {
+            "action": {"const": "add_item"},
+            "item": {"type": "string", "minLength": 1, "maxLength": 100}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["action", "quest"],
+          "additionalProperties": false,
+          "properties": {
+            "action": {"const": "start_quest"},
+            "quest": {"type": "string", "minLength": 1, "maxLength": 100}
+          }
+        }
+      ]
+    }
+  }
+}

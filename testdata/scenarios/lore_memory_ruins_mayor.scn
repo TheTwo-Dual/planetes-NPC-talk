@@ -1,0 +1,10 @@
+# 记忆注入：村长记得去年北坡旧墙塌了半边。
+name=北坡旧墙的记忆
+persona=mayor.txt
+memory=assistant|北坡的旧墙去年塌了半边。
+
+turn=北坡的墙还在吗？
+mock_reply={"action":"想了想","dialogue":"孩子啊，去年就塌了半边。今年雨水多，怕是更不成样子了。","emotion":"惋惜"}
+expect_json=true
+expect_contains=塌了半边
+expect_prompt_contains=北坡的旧墙去年塌了半边

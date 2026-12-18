@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://planetes.local/schemas/npc_reply.schema.json",
+  "title": "Planetes NPC dialogue reply (dialogue view)",
+  "description": "Compatibility view of planetes.npc.v1. Prefer planetes.npc.v1.schema.json for new validation.",
+  "$ref": "planetes.npc.v1.schema.json#/$defs/dialogue"
+}

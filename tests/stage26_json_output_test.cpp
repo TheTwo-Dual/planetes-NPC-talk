@@ -72,10 +72,29 @@ int main() {
                reply.render(true) == "[动作] 擦了擦汗 / [对话] 这炉火太旺了。");
     expectTrue("render_plain", reply.render(false) == "（擦了擦汗）这炉火太旺了。");
     expectTrue("memory_text", reply.memoryText() == "这炉火太旺了。");
+    const std::string canonical = reply.toJson();
+    expectTrue(
+        "canonical_json",
+        canonical ==
+            "{\"action\":\"擦了擦汗\",\"dialogue\":\"这炉火太旺了。\","
+            "\"emotion\":\"平静\",\"state\":{\"npcState\":\"打铁中\","
+            "\"weather\":\"晴\"}}");
+    const JsonReply canonicalRoundTrip = JsonReply::parse(canonical);
+    expectTrue("canonical_roundtrip",
+               canonicalRoundTrip.ok && canonicalRoundTrip.action == reply.action &&
+                   canonicalRoundTrip.dialogue == reply.dialogue &&
+                   canonicalRoundTrip.emotion == reply.emotion &&
+                   canonicalRoundTrip.state.npcState == "打铁中" &&
+                   canonicalRoundTrip.state.weather == "晴");
 
     const JsonReply unicode =
         JsonReply::parse("{\"dialogue\":\"\\u4f60\\u597d\\n世界\"}");
     expectTrue("parse_unicode", unicode.ok && unicode.dialogue == "你好\n世界");
+
+    const JsonReply loneSurrogate =
+        JsonReply::parse("{\"dialogue\":\"\\ud800\"}");
+    expectTrue("parse_lone_surrogate",
+               loneSurrogate.ok && loneSurrogate.dialogue == "\xEF\xBF\xBD");
 
     const JsonReply topState =
         JsonReply::parse("{\"dialogue\":\"下雨了。\",\"weather\":\"雨\"}");
@@ -86,6 +105,12 @@ int main() {
         JsonReply::parse("{\"dialogue\":\"我在打铁。\",\"state\":\"打铁中\"}");
     expectTrue("parse_state_string",
                stateString.ok && stateString.state.npcState == "打铁中");
+
+    const JsonReply emptyState =
+        JsonReply::parse("{\"action\":\"\",\"dialogue\":\"好。\",\"state\":{}}");
+    expectTrue("canonical_omits_empty_state",
+               emptyState.ok && emptyState.toJson() ==
+                                    "{\"action\":\"\",\"dialogue\":\"好。\"}");
 
     const JsonReply missing = JsonReply::parse("{\"action\":\"点头\"}");
     expectTrue("parse_missing_dialogue", !missing.ok &&
@@ -142,6 +167,13 @@ int main() {
     expectTrue("prompt_has_json_action", contains(jsonPrompt, "\"action\""));
     expectTrue("prompt_has_json_dialogue", contains(jsonPrompt, "\"dialogue\""));
     expectTrue("prompt_has_json_state", contains(jsonPrompt, "\"state\""));
+    expectTrue("prompt_has_canonical_state_keys",
+               contains(jsonPrompt, "gameTime/npcLocation/npcState/playerState/"
+                                    "weather/lastEvent"));
+    expectTrue("prompt_has_field_order",
+               contains(jsonPrompt, "字段顺序固定为 action, dialogue, emotion, state"));
+    expectTrue("prompt_has_action_required",
+               contains(jsonPrompt, "\"action\"：动作/神态，字符串，可为空"));
     expectTrue("prompt_no_emote_rule_in_json",
                !contains(jsonPrompt,
                          "你可以用括号 () 或 （） 来描写你的动作或神态"));
@@ -187,6 +219,9 @@ int main() {
     expectTrue("gen_display_dialogue",
                contains(generated.displayText, "[对话] 这炉火太旺了，你稍等。"));
     expectTrue("gen_emotion", generated.npcEmotion == "平静");
+    expectTrue("gen_canonical_json", contains(generated.canonicalJson, "\"dialogue\"") &&
+                                          contains(generated.canonicalJson,
+                                                   "\"npcState\":\"打铁中\""));
     expectTrue("gen_state_npc", gameContext.npcState == "打铁中");
     expectTrue("gen_state_weather", gameContext.weather == "晴");
     expectTrue("gen_prompt_has_json", contains(mock.lastPrompt(), "\"dialogue\""));
@@ -198,6 +233,8 @@ int main() {
     expectTrue("bad_json_not_parsed", !fallback.jsonParsed);
     expectTrue("bad_json_has_error", contains(fallback.jsonError, "JSON"));
     expectTrue("bad_json_text_kept", fallback.text == "这不是 JSON");
+    expectTrue("next_prompt_has_state",
+               contains(mock.lastPrompt(), "打铁中"));
 
     std::cout << "===== 6. Cache stores raw JSON and re-parses =====\n";
     std::remove("testdata/stage26/cache.dat");

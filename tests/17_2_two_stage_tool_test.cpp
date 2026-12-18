@@ -80,6 +80,14 @@ int main() {
                    contains(intentPrompt, "add_item") &&
                    contains(intentPrompt, "search_memory"));
     expectTrue("intent_prompt_none_rule", contains(intentPrompt, "NONE"));
+    expectTrue("intent_prompt_has_start_quest_example",
+               contains(intentPrompt,
+                        "{\"action\":\"start_quest\",\"quest\":\"任务名\"}"));
+    expectTrue("intent_prompt_has_add_item_example",
+               contains(intentPrompt, "{\"action\":\"add_item\",\"item\":\"物品名\"}"));
+    expectTrue("intent_prompt_has_search_memory_example",
+               contains(intentPrompt,
+                        "{\"action\":\"search_memory\",\"query\":\"检索关键词\"}"));
     expectTrue("intent_prompt_has_user", contains(intentPrompt, "帮我打一把剑"));
 
     MockLlmEngine intentMock;

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://planetes.local/schemas/intent.schema.json",
+  "title": "Planetes NPC tool intent (intent view)",
+  "description": "Compatibility view of planetes.npc.v1. The non-JSON completion NONE is also valid and must be handled separately.",
+  "$ref": "planetes.npc.v1.schema.json#/$defs/intent"
+}

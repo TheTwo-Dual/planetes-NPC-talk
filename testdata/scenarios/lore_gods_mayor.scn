@@ -1,0 +1,12 @@
+# 村长知道神庙的异样，但不知道神已死。
+name=神庙没有回应
+persona=mayor.txt
+
+turn=神真的存在吗？
+mock_reply={"action":"压低声音","dialogue":"孩子啊，神庙的钟很久没响了。老人们说神不再回应，可谁又敢断定呢。夜里别乱说这种话。","emotion":"谨慎"}
+expect_json=true
+expect_contains=神庙的钟
+expect_contains=不再回应
+expect_not_contains=神明已死
+expect_not_contains=第四纪元
+expect_prompt_contains=不愿多谈

@@ -1,0 +1,36 @@
+# 关系账本：信任、人情债、恩怨随玩家言行变化，并进入 Prompt。
+name=铁匠对玩家的关系
+persona=smith.txt
+game_time=秋收前第3天黄昏
+location=村口铁匠铺
+
+turn=谢谢你救了我。
+mock_reply={"action":"摆手","dialogue":"举手之劳。","emotion":"平静"}
+expect_json=true
+expect_trust=1
+expect_grudge=0
+expect_prompt_contains=【你对玩家的关系】
+expect_prompt_contains=信任+1
+
+turn=你骗了我。
+mock_reply={"action":"沉下脸","dialogue":"我没有骗你。","emotion":"愤怒"}
+expect_json=true
+expect_trust=-1
+expect_grudge=1
+
+turn=对不起，我错了。
+mock_reply={"action":"叹气","dialogue":"算了，别提了。","emotion":"平静"}
+expect_json=true
+expect_trust=-1
+expect_grudge=0
+
+turn=算我欠你一次。
+mock_reply={"action":"点头","dialogue":"记住就好。","emotion":"平静"}
+expect_json=true
+expect_relation_debt=1
+expect_prompt_contains=人情债 1
+
+turn=我还你。
+mock_reply={"action":"收下","dialogue":"两清了。","emotion":"平静"}
+expect_json=true
+expect_relation_debt=0

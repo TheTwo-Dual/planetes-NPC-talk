@@ -4,6 +4,7 @@
 #include "GameContext.h"
 
 #include <string>
+#include <vector>
 
 class Persona {
 public:
@@ -58,6 +59,7 @@ public:
     const std::string& getKnowledgeScope() const;
     const std::string& getAttitude() const;
     const std::string& appearanceID() const;
+    const std::vector<std::string>& lifeMemories() const;
 
     std::string systemPrompt() const;
     std::string stateSnippet() const;
@@ -83,6 +85,7 @@ private:
     std::string fear_;
     std::string tabooTopics_;
     std::string relationships_;
+    std::vector<std::string> lifeMemories_;
     std::string mood_;
     std::string intellect_;
     std::string knowledgeScope_;
