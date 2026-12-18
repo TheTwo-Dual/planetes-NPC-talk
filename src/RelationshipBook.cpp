@@ -1,5 +1,6 @@
 #include "RelationshipBook.h"
 
+#include "InputValidator.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
@@ -176,7 +177,8 @@ bool RelationshipBook::applyTurnFor(const std::string& target,
                                 "帮了我", "帮过我", "照顾", "守信"})) {
         trustDelta += 1;
     }
-    if (containsAny(userInput, {"骗", "撒谎", "偷", "威胁", "食言", "不还", "滚"})) {
+    if (containsAny(userInput, {"骗", "撒谎", "偷", "威胁", "食言", "不还",
+                                "滚开", "滚出去"})) {
         trustDelta -= 2;
         grudgeDelta += 1;
     }
@@ -192,7 +194,7 @@ bool RelationshipBook::applyTurnFor(const std::string& target,
     if (containsAny(userInput, {"答应", "我会", "下次", "以后"})) {
         trustDelta += 1;
     }
-    if (containsAny(assistantReply, {"不要", "拒绝", "滚"})) {
+    if (containsAny(assistantReply, {"拒绝", "滚开", "滚出去"})) {
         grudgeDelta += 1;
     }
 
@@ -279,7 +281,7 @@ std::string RelationshipBook::sanitizeField(const std::string& text) {
             out.push_back(c);
         }
     }
-    return out;
+    return InputValidator::neutralizeChatMl(out);
 }
 
 std::string RelationshipBook::trim(const std::string& text) {

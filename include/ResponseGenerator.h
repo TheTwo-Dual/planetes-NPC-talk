@@ -66,6 +66,7 @@ public:
         std::string displayText;
         bool jsonParsed;
         std::string jsonError;
+        std::string canonicalJson;
         std::string npcEmotion;
     };
 
@@ -129,7 +130,7 @@ private:
     ILlmEngine* intentEngine_;
     IntelligentCache* cache_;
     MemoryBank* memoryBank_;
-    PromptBuilder promptBuilder_;
+    mutable PromptBuilder promptBuilder_;
     const InputValidator* validator_;
     Persona* persona_;
     std::ostream* warningStream_;

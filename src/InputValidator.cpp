@@ -16,13 +16,13 @@ InputValidator::ValidationResult InputValidator::validate(
         return result;
     }
 
-    if (static_cast<int>(input.size()) > maxLength) {
+    if (static_cast<int>(utf8Length(input)) > maxLength) {
         result.errorMessage =
             "输入过长，请缩短内容（最大" + std::to_string(maxLength) + "字符）";
         return result;
     }
 
-    const std::string cleaned = trim(stripControls(input));
+    const std::string cleaned = trim(neutralizeChatMl(stripControls(input)));
     if (cleaned.empty()) {
         result.errorMessage = "输入在过滤控制字符后为空";
         return result;
@@ -64,12 +64,36 @@ bool InputValidator::isAsciiControl(unsigned char byte) {
     return byte <= 0x1F || byte == 0x7F;
 }
 
+std::size_t InputValidator::utf8Length(const std::string& input) {
+    std::size_t count = 0;
+    for (unsigned char byte : input) {
+        if ((byte & 0xC0) != 0x80) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 std::string InputValidator::stripControls(const std::string& input) {
     std::string out;
     out.reserve(input.size());
     for (unsigned char byte : input) {
         if (!isAsciiControl(byte)) {
             out.push_back(static_cast<char>(byte));
+        }
+    }
+    return out;
+}
+
+std::string InputValidator::neutralizeChatMl(const std::string& input) {
+    std::string out = input;
+    const char* tokens[] = {"<|im_start|>", "<|im_end|>", "<|endoftext|>"};
+    const char* replacements[] = {"[im_start]", "[im_end]", "[endoftext]"};
+    for (std::size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+        std::size_t pos = 0;
+        while ((pos = out.find(tokens[i], pos)) != std::string::npos) {
+            out.replace(pos, std::string(tokens[i]).size(), replacements[i]);
+            pos += std::string(replacements[i]).size();
         }
     }
     return out;

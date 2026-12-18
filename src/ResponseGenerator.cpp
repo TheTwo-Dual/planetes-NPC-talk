@@ -136,6 +136,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     result.displayText.clear();
     result.jsonParsed = false;
     result.jsonError.clear();
+    result.canonicalJson.clear();
     result.npcEmotion.clear();
     const std::string knowledge = hits.empty() ? std::string() : hits.front().sentence;
     const std::string cacheKey = cacheKeyFor(userInput, hits, memory);
@@ -513,6 +514,7 @@ std::string ResponseGenerator::postProcess(const std::string& text) const {
     if (parsed.found) {
         if (gameContextTarget_ != nullptr) {
             StateParser::mergeInto(parsed.context, gameContextTarget_);
+            promptBuilder_.setGameContext(*gameContextTarget_);
             if (persona_ != nullptr) {
                 persona_->applyGameContext(*gameContextTarget_);
             }
@@ -539,9 +541,11 @@ bool ResponseGenerator::applyJsonReply(const std::string& raw,
     result->emoteAction = parsed.action;
     result->emoteDialogue = parsed.dialogue;
     result->displayText = parsed.render(flags_.enableEmote);
+    result->canonicalJson = parsed.toJson();
     result->npcEmotion = parsed.emotion;
     if (parsed.hasState && gameContextTarget_ != nullptr) {
         StateParser::mergeInto(parsed.state, gameContextTarget_);
+        promptBuilder_.setGameContext(*gameContextTarget_);
         if (persona_ != nullptr) {
             persona_->applyGameContext(*gameContextTarget_);
         }
@@ -717,6 +721,11 @@ void ResponseGenerator::emitMemoryWriteback(const GenerateResult& result,
     memoryBank_->appendEvent(event);
     memoryBank_->recordTurnFacts(userInput, stored, context.gameTime,
                                  context.npcLocation);
+    if (result.mode != GenerateMode::Cache) {
+        const std::string target = promptBuilder_.dialoguePartner().id;
+        memoryBank_->observeReply(target.empty() ? std::string("player") : target,
+                                  stored);
+    }
 }
 
 void ResponseGenerator::setGameContext(const GameContext& gameContext) {

@@ -58,6 +58,9 @@ int main() {
                bank.observeTurn("npc:mayor", "谢谢你帮我修好了屋顶。"));
     expectTrue("npc_relation_trust", bank.relation("npc:mayor").trust == 1);
     expectTrue("player_relation_untouched", bank.relation("player").trust == 0);
+    expectTrue("npc_reply_relation",
+               bank.observeReply("npc:mayor", "我拒绝。"));
+    expectTrue("npc_reply_grudge", bank.relation("npc:mayor").grudge == 1);
     const std::string relationPrompt = bank.formatRelations("npc:mayor", 120);
     expectTrue("npc_relation_header",
                contains(relationPrompt, "【你对npc:mayor的关系】"));
@@ -78,7 +81,29 @@ int main() {
     }
     expectTrue("schedule_metadata", scheduleHasLocation);
 
-    std::cout << "===== 3. Overheard gossip =====\n";
+    std::cout << "===== 3. NPC-to-NPC dialogue =====\n";
+    bank.setCurrentSpeaker("村长");
+    MemoryBank::MemoryEvent npcEvent;
+    npcEvent.text = "村长: 我在北坡看见墙塌了。";
+    npcEvent.speakerId = "村长";
+    npcEvent.eventType = "dialogue";
+    npcEvent.location = "北坡";
+    expectTrue("npc_dialogue_write", bank.appendEvent(npcEvent));
+    expectTrue("npc_dialogue_identity",
+               bank.appendMemory("村长", "我和铁匠约好了明天修墙。"));
+    const std::vector<MemoryBank::Hit> npcHits = bank.search("铁匠 修墙", 8);
+    bool npcSpeakerKept = false;
+    for (std::size_t i = 0; i < npcHits.size(); ++i) {
+        if (npcHits[i].speakerId == "村长" &&
+            npcHits[i].text.find("铁匠") != std::string::npos) {
+            npcSpeakerKept = true;
+            break;
+        }
+    }
+    expectTrue("npc_dialogue_speaker", npcSpeakerKept);
+    bank.setCurrentSpeaker("player");
+
+    std::cout << "===== 4. Overheard gossip =====\n";
     expectTrue("overheard_write",
                bank.recordOverheard("村长", "北坡的墙是龙撞塌的", "北坡的墙",
                                     "第2天黄昏", "村口", 0.4));
@@ -95,11 +120,13 @@ int main() {
     expectTrue("overheard_prompt",
                contains(bank.formatFacts("北坡", 4, 160), "你听村长说"));
 
-    std::cout << "===== 4. Persistence =====\n";
+    std::cout << "===== 5. Persistence =====\n";
     expectTrue("flush", bank.flush());
     MemoryBank reloaded("stage31npc", dir);
     expectTrue("reload", reloaded.load());
-    expectTrue("reload_npc_relation", reloaded.relation("npc:mayor").trust == 1);
+    expectTrue("reload_npc_relation",
+               reloaded.relation("npc:mayor").trust == 1 &&
+                   reloaded.relation("npc:mayor").grudge == 1);
     const std::vector<MemoryFacts::Fact> reloadedFacts =
         reloaded.searchFacts("北坡的墙", 8, false);
     const MemoryFacts::Fact* reloadedKnowledge =

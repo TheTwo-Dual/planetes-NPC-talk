@@ -1,5 +1,6 @@
 #include "MemoryFacts.h"
 
+#include "InputValidator.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
@@ -205,10 +206,14 @@ bool MemoryFacts::switchRole(const std::string& role, const std::string& directo
 
 bool MemoryFacts::addOrUpdate(const Fact& input) {
     Fact fact = input;
-    fact.subject = trim(fact.subject);
-    fact.predicate = trim(fact.predicate);
-    fact.object = trim(fact.object);
-    fact.text = trim(fact.text);
+    fact.subject = sanitizeField(trim(fact.subject));
+    fact.predicate = sanitizeField(trim(fact.predicate));
+    fact.object = sanitizeField(trim(fact.object));
+    fact.text = sanitizeField(trim(fact.text));
+    fact.gameTime = sanitizeField(fact.gameTime);
+    fact.location = sanitizeField(fact.location);
+    fact.origin = sanitizeField(fact.origin);
+    fact.heardFrom = sanitizeField(fact.heardFrom);
     if (fact.subject.empty() || fact.predicate.empty() || fact.object.empty() ||
         fact.text.empty()) {
         return false;
@@ -628,7 +633,7 @@ std::string MemoryFacts::sanitizeField(const std::string& text) {
             out.push_back(c);
         }
     }
-    return out;
+    return InputValidator::neutralizeChatMl(out);
 }
 
 std::string MemoryFacts::trim(const std::string& text) {

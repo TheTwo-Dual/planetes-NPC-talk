@@ -25,8 +25,23 @@ pip install -r training/requirements.txt
   --sft-jsonl /tmp/scenario_sft.jsonl
 ```
 
-每行包含 `kind`、`prompt`、`completion`。先只用 `kind=dialogue`，确认对白
+每行包含 `schema`、`kind`、`prompt`、`completion`。先只用 `kind=dialogue`，确认对白
 训练流程跑通，再把 `kind=intent` 加进来。
+
+输出格式和字段约束见 [docs/json-contract.md](../docs/json-contract.md)。`completion`
+必须是规范 JSON（`kind=dialogue`）或 `NONE`/规范 intent JSON（`kind=intent`）；
+训练脚本会在 completion 后追加 EOS。多轮场景的 prompt 现在包含此前的 user/assistant
+历史，assistant 历史使用规范 JSON，和推理时保持一致。
+
+导出后先跑规范校验，确认字段顺序、长度、emotion 词表和 intent 参数都符合
+`planetes.npc.v1`：
+
+```bash
+python3 tools/validate_sft.py /tmp/scenario_sft.jsonl
+```
+
+权威 schema 是 [schemas/planetes.npc.v1.schema.json](../schemas/planetes.npc.v1.schema.json)；
+`npc_reply.schema.json` 和 `intent.schema.json` 只是兼容视图。
 
 ## 2. 0.5B QLoRA
 
@@ -123,7 +138,7 @@ PY
 
 ## 数据量和配置
 
-- 现在 9 个场景、13 条样本只适合验证流程，不适合正式训练。
+- 现在 24 个场景、38 条样本（32 dialogue / 6 intent）只适合验证流程，不适合正式训练。
 - 先扩到 300–500 轮，最好 1000 轮以上。
 - 训练集和 holdout 按场景划分，不要按轮次随机划分。
 - 第一轮只训 `dialogue`；工具意图稳定后再训 `intent`，或使用两个独立 adapter。

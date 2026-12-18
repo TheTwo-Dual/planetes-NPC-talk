@@ -1,5 +1,6 @@
 #include "ScenarioEval.h"
 
+#include "DialogueMemory.h"
 #include "FeatureFlags.h"
 #include "MemoryBank.h"
 #include "MockLlmEngine.h"
@@ -101,7 +102,7 @@ void checkString(ScenarioResult* result, int turn, const std::string& check,
         return;
     }
     addFailure(result, turn, check,
-               "expected "" + expected + "", got "" + shorten(actual) + """);
+               "expected \"" + expected + "\", got \"" + shorten(actual) + "\"");
 }
 
 void checkInt(ScenarioResult* result, int turn, const std::string& check,
@@ -468,6 +469,7 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         memory.appendMemory(scenario.seedMemory[i].first, scenario.seedMemory[i].second,
                             "平静");
     }
+    DialogueMemory dialogueMemory(2, MemoryMode::WINDOW_WITH_SUMMARY);
 
     MockLlmEngine* mock = dynamic_cast<MockLlmEngine*>(engine);
     if (mock != nullptr) {
@@ -480,7 +482,7 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
     generator.setMemoryBank(&memory);
     generator.setAutoMemoryWriteback(true);
     generator.setFlags(flags);
-    generator.setGameContext(context);
+    generator.setGameContextTarget(&context);
     generator.setWarningStream(&warnings);
 
     for (std::size_t i = 0; i < scenario.turns.size(); ++i) {
@@ -496,10 +498,12 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
             }
         }
         persona.applyUserInput(turn.user);
+        generator.setGameContext(context);
         memory.appendMemory("user", turn.user, "平静");
         const std::vector<KnowledgeBase::Hit> noHits;
         const ResponseGenerator::GenerateResult reply =
-            generator.generateWithContext(turn.user, noHits);
+            generator.generateWithContext(turn.user, noHits, nullptr,
+                                          &dialogueMemory, "平静");
         const std::string visible =
             reply.displayText.empty() ? reply.text : reply.displayText;
 
@@ -612,6 +616,17 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         turnResult.grudge = relation.grudge;
         result.turnResults.push_back(turnResult);
 
+        if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused &&
+            reply.mode != ResponseGenerator::GenerateMode::SecurityBlocked) {
+            const std::string plainReply =
+                reply.emoteDialogue.empty() ? reply.text : reply.emoteDialogue;
+            const std::string historyReply =
+                reply.jsonParsed && !reply.canonicalJson.empty()
+                    ? reply.canonicalJson
+                    : plainReply;
+            dialogueMemory.addUser(turn.user);
+            dialogueMemory.addAssistant(historyReply, plainReply);
+        }
         if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {
             persona.applyTalkTurn("平静");
         }

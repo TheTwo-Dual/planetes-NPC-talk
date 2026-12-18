@@ -125,6 +125,8 @@ public:
                                 int tokenBudget = 120) const;
     bool observePlayerTurn(const std::string& userInput);
     bool observeTurn(const std::string& target, const std::string& userInput);
+    // Applies the NPC-side part of a relationship turn (for example a refusal).
+    bool observeReply(const std::string& target, const std::string& assistantReply);
     bool recordScheduleEvent(const std::string& text, const std::string& gameTime,
                              const std::string& location, double importance = 0.5);
     bool recordOverheard(const std::string& speakerId, const std::string& text,
@@ -183,6 +185,9 @@ public:
 
     static ToolCall parseSearchMemory(const std::string& text);
     static std::string sanitizeRole(const std::string& role);
+    // Speaker IDs may be Chinese names or "npc:xxx"; only file-breaking
+    // characters are normalized, so NPC-to-NPC logs keep their identity.
+    static std::string sanitizeSpeakerId(const std::string& id);
     // Stable ASCII role for a persona: display name, then config file stem,
     // then a short hash for non-ASCII names without a usable file stem.
     static std::string roleFromPersona(const std::string& displayName,

@@ -1,5 +1,6 @@
 #include "PromptBuilder.h"
 
+#include "InputValidator.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
@@ -37,6 +38,34 @@ struct TokenEstimateCache {
 TokenEstimateCache& tokenEstimateCache() {
     static TokenEstimateCache cache;
     return cache;
+}
+
+std::string fitChatMlHistory(const std::string& history, int budgetTokens) {
+    if (history.empty() || budgetTokens <= 0) {
+        return std::string();
+    }
+    // History blocks are complete <|im_start|>...<|im_end|> messages. Drop
+    // whole old messages instead of truncating inside an assistant JSON line.
+    std::vector<std::string> blocks;
+    std::size_t start = history.find("<|im_start|>");
+    while (start != std::string::npos) {
+        const std::size_t next = history.find("<|im_start|>", start + 1);
+        blocks.push_back(history.substr(
+            start, next == std::string::npos ? std::string::npos : next - start));
+        start = next;
+    }
+    if (blocks.empty()) {
+        return std::string();
+    }
+    std::string out;
+    for (std::size_t i = blocks.size(); i-- > 0;) {
+        const std::string candidate = blocks[i] + out;
+        if (PromptBuilder::estimateTokens(candidate) > budgetTokens) {
+            break;
+        }
+        out = candidate;
+    }
+    return out;
 }
 
 }  // namespace
@@ -261,8 +290,12 @@ std::string PromptBuilder::emoteInstruction() const {
 
 std::string PromptBuilder::jsonOutputInstruction() const {
     return "只输出一个 JSON 对象，不要 Markdown、解释或 JSON 之外的文字。\n"
-           "字段：\"action\"（动作/神态，5 字以内，可空）、\"dialogue\"（纯对话）、"
-           "\"emotion\"（可选）、\"state\"（可选，键：time/location/npcState/playerState/weather/event）。\n"
+           "字段顺序固定为 action, dialogue, emotion, state。\n"
+           "\"action\"：动作/神态，字符串，可为空，建议 5 个汉字以内。\n"
+           "\"dialogue\"：必填，纯对话字符串，不能为空，不写动作括号或 JSON。\n"
+           "\"emotion\"：可选，字符串。\n"
+           "\"state\"：可选，对象，只写本轮变化；值必须是字符串，键只允许 "
+           "gameTime/npcLocation/npcState/playerState/weather/lastEvent。\n"
            "示例：{\"action\":\"擦了擦汗\",\"dialogue\":\"这炉火太旺了，你稍等。\","
            "\"emotion\":\"平静\",\"state\":{\"npcState\":\"打铁中\"}}\n"
            "只输出一个 JSON 对象。";
@@ -366,7 +399,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     }
 
     std::string toolResultBlock;
-    if (!chitchat && !toolResults.empty()) {
+    // A tool result is a fact the NPC must know this turn, even for short
+    // chitchat such as "这把剑给你".
+    if (!toolResults.empty()) {
         toolResultBlock = "【工具结果】" + toolResults;
     }
 
@@ -458,7 +493,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         history = memory->formatChatMl();
     }
 
-    std::string userBlock = userInput;
+    std::string userBlock = InputValidator::neutralizeChatMl(userInput);
 
     // ---- 分区裁剪 ----
     // 无界模块始终裁剪。Persona / 安全 / GameContext 是身份骨架，
@@ -485,7 +520,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
 
     const bool hardCap = config_.nCtx >= 1024;
     if (hardCap) {
-        history = fitToBudget(history, budget.window, TrimPolicy::DropEntries);
+        history = fitChatMlHistory(history, budget.window);
         if (estimateTokens(memoryBlock) > budget.memory) {
             memoryBlock = fitToBudget(memoryBlock, budget.memory, TrimPolicy::Truncate);
         }
@@ -600,7 +635,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             } else if (!windowBlock.empty()) {
                 windowBlock = shrink(windowBlock, 0.6);
             } else if (!history.empty()) {
-                history = shrink(history, 0.6);
+                const int target = std::max(1, static_cast<int>(
+                                                   estimateTokens(history) * 0.6));
+                history = fitChatMlHistory(history, target);
             } else if (!memoryBlock.empty()) {
                 memoryBlock = shrink(memoryBlock, 0.6);
             } else if (!toolResultBlock.empty()) {

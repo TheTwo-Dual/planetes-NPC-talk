@@ -11,6 +11,8 @@
 struct ChatMessage {
     std::string role;
     std::string content;
+    // Plain-text form used by summaries; content may be canonical JSON.
+    std::string summaryContent;
 };
 
 class DialogueMemory {
@@ -20,7 +22,10 @@ public:
 
     void addUser(const std::string& text);
     void addAssistant(const std::string& text);
+    void addAssistant(const std::string& text, const std::string& summaryText);
     void add(const std::string& role, const std::string& content);
+    void add(const std::string& role, const std::string& content,
+             const std::string& summaryContent);
     void clear();
 
     void setMemoryMode(MemoryMode mode);

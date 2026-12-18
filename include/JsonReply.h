@@ -19,6 +19,11 @@ struct JsonReply {
 
     static JsonReply parse(const std::string& text);
 
+    // Canonical wire form used for training targets and multi-turn history.
+    // Field order matches the llama.cpp grammar: action, dialogue, emotion,
+    // state. Empty optional fields are omitted.
+    std::string toJson() const;
+
     // Human-facing text. emoteStyle=true renders "[动作] ... / [对话] ...";
     // otherwise it falls back to the traditional "（动作）对话" form.
     std::string render(bool emoteStyle) const;

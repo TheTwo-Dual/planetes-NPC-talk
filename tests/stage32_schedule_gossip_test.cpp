@@ -165,6 +165,46 @@ int main() {
                reloadedHop != nullptr && reloadedHop->origin == "chief" &&
                    reloadedHop->heardFrom == "老周" && reloadedHop->hops == 2);
 
+    std::cout << "===== 5. Newline-safe event persistence =====\n";
+    MemoryBank newlineBank("stage32newline", dir);
+    newlineBank.clear();
+    MemoryBank::MemoryEvent multiline;
+    multiline.text = "assistant: 第一行\n第二行";
+    multiline.speakerId = "assistant";
+    multiline.eventType = "dialogue";
+    expectTrue("newline_append", newlineBank.appendEvent(multiline));
+    expectTrue("newline_flush", newlineBank.flush());
+    MemoryBank newlineReloaded("stage32newline", dir);
+    expectTrue("newline_reload", newlineReloaded.load());
+    expectTrue("newline_one_record", newlineReloaded.size() == 1);
+    expectTrue("newline_flattened",
+               newlineReloaded.size() == 1 &&
+                   !contains(newlineReloaded.recordText(0), "\n") &&
+                   contains(newlineReloaded.recordText(0), "第一行 第二行"));
+
+    std::cout << "===== 6. Rebuild empty layer files =====\n";
+    MemoryBank layerBank("stage32layers", dir);
+    layerBank.clear();
+    MemoryBank::MemoryEvent layerEvent;
+    layerEvent.text = "assistant: 炉火还旺着";
+    layerEvent.speakerId = "assistant";
+    layerEvent.eventType = "dialogue";
+    expectTrue("layer_append", layerBank.appendEvent(layerEvent));
+    expectTrue("layer_flush", layerBank.flush());
+    {
+        std::ofstream hot((dir + "/memory_bank_stage32layers.hot.txt").c_str(),
+                          std::ios::trunc);
+        std::ofstream warm((dir + "/memory_bank_stage32layers.warm.txt").c_str(),
+                           std::ios::trunc);
+        std::ofstream cold((dir + "/memory_bank_stage32layers.cold.txt").c_str(),
+                           std::ios::trunc);
+    }
+    MemoryBank layerReloaded("stage32layers", dir);
+    expectTrue("layer_reload", layerReloaded.load());
+    expectTrue("layer_records", layerReloaded.size() == 1);
+    expectTrue("layer_rebuilt",
+               layerReloaded.search("炉火", 1).size() == 1);
+
     if (g_failed != 0) {
         std::cout << "stage32 schedule/gossip: FAIL count=" << g_failed << "\n";
         return 1;

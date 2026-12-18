@@ -30,6 +30,13 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `enableJsonOutput` is true.
 - `JsonReply`: dependency-free parser/renderer for the pure-JSON reply. It
   tolerates code fences and surrounding prose. `dialogue` is required.
+  `toJson()` emits the canonical wire order `action, dialogue, emotion, state`;
+  `state` uses `gameTime/npcLocation/npcState/playerState/weather/lastEvent`
+  and is omitted when empty. The full training/runtime contract is in
+  `docs/json-contract.md`; the authoritative schema is
+  `schemas/planetes.npc.v1.schema.json`, and the two older schema files are
+  compatibility `$ref` views. `tools/validate_sft.py` checks exported JSONL
+  without third-party dependencies.
 - `Persona::saveState/loadState`: runtime state lives in
   `data/saves/<role>.state`, never in `data/personas/*.txt`.
 - `MemoryBank::roleFromPersona`: stable ASCII role from display name or config
@@ -44,9 +51,11 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   write `--json-report <file>` (prompt/raw/visible/tool state/affection per
   turn) and `--sft-jsonl <file>` (last `mock_reply` as `kind=dialogue`
   completion; `tools=true` turns also emit `kind=intent` rows from
-  `IntentClassifier::buildPrompt`, including `NONE` negatives). `expect_json=false`
-  turns are skipped. `scenario_eval_test` runs every checked-in scenario in Mock
-  mode.
+  `IntentClassifier::buildPrompt`, including `NONE` negatives). Every SFT row
+  carries `"schema":"planetes.npc.v1"`. Multi-turn prompts include prior
+  user/assistant history; assistant history is canonical JSON, summaries use
+  plain dialogue. `expect_json=false` turns are skipped. `scenario_eval_test`
+  runs every checked-in scenario in Mock mode.
 
 ## Training
 
@@ -64,6 +73,12 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `[动作]/[对话]` text protocol is the compatibility fallback.
 - A malformed JSON reply is not an engine failure: fall back to free text and do
   not write to the engine warning stream.
+- `InputValidator::validate` counts UTF-8 characters (CJK counts as one), strips
+  ASCII controls, and neutralizes `<|im_start|>`/`<|im_end|>`/`<|endoftext|>`
+  before returning `sanitizedInput`, so player text cannot close the ChatML
+  system block. `PromptBuilder`, `IntentClassifier`, `DialogueMemory` and the
+  memory-file sanitizers call the same public helper so a caller that bypasses
+  `validate()` still cannot inject special tokens.
 - Ordinary NPCs must not state setting secrets as fact. `神明已死`, the orbital
   satellite, and the civilization cycle stay as rumors or unknown; `大衰减` can
   appear as a folk-historical phrase. Use `knowledgeScope` to keep NPCs local.
@@ -74,14 +89,20 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   assertion failures.
 - The reply cache stores the raw model reply, not rendered text, so JSON state
   can be re-applied on a cache hit.
+- `applyJsonReply` and `postProcess` write merged state back into the mutable
+  `PromptBuilder`, so the next prompt sees `state` changes even when the caller
+  does not call `setGameContext` again.
 - Cache key includes normalized user input, flags, game context, persona
   willingness bucket, knowledge hits, memory revision and recent dialogue. A
   memory write or a state-changing reply changes the key on the next turn.
 - `MemoryBank::appendEvent` stores structured events: `eventType`, `location`,
   `gameTime` and `importance` alongside the text. `Hit` exposes the same
   metadata. Layer files are v2; the loader still accepts the old
-  `weight|turn|appearance|speaker|text` format.
-- `MemoryFacts` is the structured fact layer (`<role>.facts.txt`), separate from
+  `weight|turn|appearance|speaker|text` format. Event text is flattened to one
+  line before writing, so model dialogue containing `\n` cannot corrupt the
+  line-based store. `sanitizeSpeakerId` keeps non-ASCII IDs (for example `村长`)
+  while `sanitizeRole` remains the ASCII-only filename role.
+- `MemoryFacts` is the structured fact layer (`memory_facts_<role>.txt`), separate from
   hot/warm/cold events. Facts are keyed by `subject|predicate|object`, carry
   `source` (`witnessed`/`heard`/`rumor`/`inferred`), `status`
   (`active`/`done`/`declined`/`superseded`) and `confidence`. `MemoryBank`
@@ -92,7 +113,9 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   (`relationship_<role>.txt`). `ResponseGenerator` calls
   `MemoryBank::observeTurn` with `PromptBuilder::dialoguePartner().id` before
   prompt assembly, so the current reply already sees the relationship change;
-  empty ids fall back to `player`. `recordTurnFacts` handles facts and the
+  empty ids fall back to `player`. `emitMemoryWriteback` also calls
+  `MemoryBank::observeReply` for the assistant side (for example a refusal adds
+  grudge), except on cache hits. `recordTurnFacts` handles facts and the
   periodic `impression` fact, not a second relationship update.
 - `MemoryBank::recordScheduleEvent` writes `eventType=schedule` events with
   location/game time. `recordOverheard` writes an `eventType=overheard` event
@@ -125,8 +148,12 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   would work while the prompt stays empty.
 - `PromptBuilder` passes its `budget.memory` slice to `MemoryBank`; the
   injection has a small floor so a cold hint still fits on short contexts.
+  Tool results are always injected, even on short chitchat turns, because they
+  are facts the NPC must know immediately.
 - On small contexts the input/generation slice is split instead of letting
   `nPredict` consume nearly all of it.
+- Multi-turn history is trimmed by dropping whole ChatML messages, never by
+  character truncation, so canonical assistant JSON stays parseable.
 - `DialogueMemory` summaries keep both sides of an evicted exchange: what the
   player asked and what the NPC answered.
 - All test executables must be registered in `EDAI_TEST_TARGETS` in
@@ -135,8 +162,9 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
 ## Tests
 
 `stage26_json_output_test` covers parser, prompt contract, generator JSON path,
-fallback, cache re-parse, persona state and role naming. Tests that assert the
-old emote prompt must set `enableJsonOutput = false`.
+state propagation into the next prompt, fallback, cache re-parse, persona state
+and role naming. Tests that assert the old emote prompt must set
+`enableJsonOutput = false`.
 
 `stage27_memory_context_test` covers cross-layer retrieval, IDF ranking, cold
 fallback, two-sided summaries, short follow-ups, and cache invalidation on
@@ -154,9 +182,9 @@ and `MemoryBank::recordTurnFacts`.
 persistence and prompt formatting, pre-prompt observation, fact supersession,
 rumor separation, and periodic `impression` facts.
 
-`stage31_phase3_memory_test` covers NPC-to-NPC relationship targets, schedule
-event metadata, one-hop overheard gossip, attribution/source preservation, and
-persistence across `flush`/`load`.
+`stage31_phase3_memory_test` covers NPC-to-NPC relationship targets including
+assistant-side refusals, schedule event metadata, one-hop overheard gossip,
+attribution/source preservation, and persistence across `flush`/`load`.
 
 `stage32_schedule_gossip_test` covers due/one-shot schedule dispatch, absent
 player notes, multi-hop rumor decay, origin/return protection, max-hop limits,

@@ -1,5 +1,7 @@
 #include "DialogueMemory.h"
 
+#include "InputValidator.h"
+
 #include <sstream>
 #include <stdexcept>
 
@@ -19,7 +21,17 @@ void DialogueMemory::addAssistant(const std::string& text) {
     add("assistant", text);
 }
 
+void DialogueMemory::addAssistant(const std::string& text,
+                                  const std::string& summaryText) {
+    add("assistant", text, summaryText);
+}
+
 void DialogueMemory::add(const std::string& role, const std::string& content) {
+    add(role, content, std::string());
+}
+
+void DialogueMemory::add(const std::string& role, const std::string& content,
+                         const std::string& summaryContent) {
     if (role != "user" && role != "assistant") {
         throw std::invalid_argument("DialogueMemory role must be user or assistant");
     }
@@ -28,7 +40,8 @@ void DialogueMemory::add(const std::string& role, const std::string& content) {
     }
     ChatMessage message;
     message.role = role;
-    message.content = content;
+    message.content = InputValidator::neutralizeChatMl(content);
+    message.summaryContent = InputValidator::neutralizeChatMl(summaryContent);
     messages_.push_back(message);
     trimToWindow();
 }
@@ -130,14 +143,19 @@ std::string DialogueMemory::summarizeMessages(const std::vector<ChatMessage>& ba
     std::string userText;
     std::string assistantText;
     for (std::size_t i = 0; i < batch.size(); ++i) {
+        const std::string& text = batch[i].summaryContent.empty()
+                                      ? batch[i].content
+                                      : batch[i].summaryContent;
         if (batch[i].role == "user" && userText.empty()) {
-            userText = batch[i].content;
+            userText = text;
         } else if (batch[i].role == "assistant" && assistantText.empty()) {
-            assistantText = batch[i].content;
+            assistantText = text;
         }
     }
     if (userText.empty() && !batch.empty()) {
-        userText = batch.front().content;
+        userText = batch.front().summaryContent.empty()
+                       ? batch.front().content
+                       : batch.front().summaryContent;
     }
     const std::string keywords = extractKeywords(userText);
     if (keywords.empty()) {
@@ -199,8 +217,12 @@ std::string DialogueMemory::extractKeywords(const std::string& text) {
         }
         out += asciiWord;
     }
-    if (out.size() > 48) {
-        out.resize(48);
+    const std::vector<std::string> outChars = splitUtf8Chars(out);
+    if (outChars.size() > 48) {
+        out.clear();
+        for (std::size_t i = 0; i < 48; ++i) {
+            out += outChars[i];
+        }
     }
     return out;
 }

@@ -55,7 +55,7 @@ EDAI_LLM_MOCK=1 ./build_linux/edai
 有模型时：
 
 ```bash
-EDAI_MODEL_PATH=models/qwen1_5-1_8b-chat-q4_k_m.gguf ./build_linux/edai
+EDAI_MODEL_PATH=models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf ./build_linux/edai
 ```
 
 REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 传统自由文本”
@@ -63,7 +63,16 @@ REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 
 
 ## LLM 输出契约
 
-角色阶段要求模型只输出一个 JSON 对象，不要 Markdown、解释或 JSON 以外的文字：
+完整规范见 [docs/json-contract.md](docs/json-contract.md)，规范标识为
+`planetes.npc.v1`。权威 schema 是
+[schemas/planetes.npc.v1.schema.json](schemas/planetes.npc.v1.schema.json)；
+[schemas/npc_reply.schema.json](schemas/npc_reply.schema.json) 和
+[schemas/intent.schema.json](schemas/intent.schema.json) 只是兼容视图。
+训练数据可用 `python3 tools/validate_sft.py <file.jsonl>` 校验。
+
+角色阶段要求模型只输出一个 JSON 对象，不要 Markdown、解释或 JSON 以外的文字。
+字段顺序固定为 `action`、`dialogue`、`emotion`、`state`，因为 llama.cpp 的
+GBNF grammar 按这个顺序约束采样：
 
 ```json
 {
@@ -81,18 +90,25 @@ REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `action` | 否 | 动作/神态，建议 5 字以内；没有就空字符串 |
-| `dialogue` | 是 | 纯对话文本，不写括号动作，不嵌套 JSON |
-| `emotion` | 否 | 当前情绪，供上层使用 |
-| `state` | 否 | 只写本轮发生变化的游戏状态 |
+| `action` | 是 | 动作/神态，可为空字符串；建议 5 字以内，不写括号 |
+| `dialogue` | 是 | 纯对话文本，不能为空，不写括号动作，不嵌套 JSON |
+| `emotion` | 否 | 当前情绪，建议使用规范里的固定词表 |
+| `state` | 否 | 只写本轮发生变化的游戏状态；没有变化就省略 |
 
-`state` 支持 `time`、`location`、`npcState`、`playerState`、`weather`、`event`，
-也接受对应中文键（`时间`、`地点`、`状态`、`玩家状态`、`天气`、`事件`）。
+训练数据里的 `state` 只使用 `gameTime`、`npcLocation`、`npcState`、
+`playerState`、`weather`、`lastEvent`，值一律是字符串。运行时为了兼容旧数据，
+也接受 `time`、`location`、`event` 和对应中文键，但这些别名不属于训练规范。
+
+工具意图是独立任务：不需要工具时只输出 `NONE`；需要时只输出
+`{"action":"search_memory","query":"..."}`、`{"action":"add_item","item":"..."}`
+或 `{"action":"start_quest","quest":"..."}`，不要混入 `dialogue` 字段。
 
 解析与渲染在 `JsonReply` / `ResponseGenerator` 中完成：
 
 - 解析成功：`dialogue` 进入短期/长期记忆，`action + dialogue` 渲染成
   `[动作] ... / [对话] ...`（或 `（动作）对话`），`state` 合并回 `GameContext`。
+- 多轮历史里的 assistant 消息在 JSON 模式下保存为规范 JSON，摘要仍使用纯 dialogue；
+  这样微调数据和推理时的上下文一致。
 - 解析失败：不丢弃模型输出，回退为自由文本清洗，保证对话不中断。
 - 支持 Markdown 的 json 代码围栏、前后解释文字、`\n`/`\"`/`\uXXXX` 转义。
 
@@ -299,7 +315,7 @@ expect_prompt_contains=当前好感度：60
 ```
 include/            公共头文件
 src/                实现（main.cpp 是 REPL 入口）
-tests/              43 个独立测试可执行文件
+tests/              48 个独立测试源文件（CTest 49 个用例）
 data/               人设、知识库、世界书
 platform/           Linux / Windows 控制台适配
 third_party/        可选的 llama.cpp

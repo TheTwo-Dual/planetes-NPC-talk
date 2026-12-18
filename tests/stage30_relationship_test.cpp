@@ -81,6 +81,9 @@ int main() {
     expectTrue("favor_debt", relations.get("player").debt == 1);
     expectTrue("repay_turn", relations.applyTurn("我还你", "好。", 5));
     expectTrue("repay_debt", relations.get("player").debt == 0);
+    const int grudgeBefore = relations.get("player").grudge;
+    expectTrue("polite_no_grudge", relations.applyTurn("谢谢你", "不要客气。", 6));
+    expectTrue("polite_no_grudge_value", relations.get("player").grudge == grudgeBefore);
 
     std::cout << "===== 2. MemoryBank integration =====\n";
     MemoryBank bank("stage30bank", dir);

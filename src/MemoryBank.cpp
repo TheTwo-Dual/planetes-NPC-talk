@@ -1,5 +1,7 @@
 #include "MemoryBank.h"
 
+#include "InputValidator.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -112,7 +114,8 @@ bool MemoryBank::load() {
     const bool loadedHot = loadLayerFile(layerFilePath("hot"), &hot_);
     const bool loadedWarm = loadLayerFile(layerFilePath("warm"), &warm_);
     const bool loadedCold = loadLayerFile(layerFilePath("cold"), &cold_);
-    if (!loadedHot && !loadedWarm && !loadedCold && !records_.empty()) {
+    const bool hasLayers = !hot_.empty() || !warm_.empty() || !cold_.empty();
+    if (!hasLayers && !records_.empty()) {
         rebuildLayersFromRecords();
         rewriteLayerFiles();
         return true;
@@ -172,7 +175,7 @@ bool MemoryBank::switchRole(const std::string& role) {
 }
 
 void MemoryBank::setCurrentSpeaker(const std::string& speakerId) {
-    const std::string cleaned = sanitizeRole(speakerId);
+    const std::string cleaned = sanitizeSpeakerId(speakerId);
     currentSpeaker_ = cleaned.empty() ? std::string("player") : cleaned;
 }
 
@@ -199,10 +202,11 @@ bool MemoryBank::appendMemory(const std::string& role, const std::string& conten
     if (cleaned.empty()) {
         return false;
     }
-    const std::string cleanedRole = sanitizeRole(role);
+    const std::string cleanedRole = sanitizeSpeakerId(role);
     if (cleanedRole.empty()) {
         return false;
     }
+    const std::string asciiRole = sanitizeRole(role);
     std::string speakerId = cleanedRole;
     std::string stored = cleaned;
     if (cleanedRole == "user") {
@@ -211,8 +215,8 @@ bool MemoryBank::appendMemory(const std::string& role, const std::string& conten
     } else if (cleanedRole == "assistant") {
         stored = "assistant: " + cleaned;
         speakerId = "assistant";
-    } else if (cleanedRole == role_) {
-        speakerId = cleanedRole;
+    } else if (cleanedRole == role_ || asciiRole == role_) {
+        speakerId = role_;
     } else if (cleanedRole == currentSpeaker_) {
         stored = cleanedRole + ": " + cleaned;
         speakerId = cleanedRole;
@@ -231,7 +235,7 @@ bool MemoryBank::appendEvent(const MemoryEvent& event) {
     if (text.empty()) {
         return false;
     }
-    std::string speaker = sanitizeRole(event.speakerId);
+    std::string speaker = sanitizeSpeakerId(event.speakerId);
     if (speaker.empty()) {
         speaker = currentSpeaker_.empty() ? std::string("player") : currentSpeaker_;
     }
@@ -319,9 +323,24 @@ bool MemoryBank::observeTurn(const std::string& target, const std::string& userI
     if (observed != lastObservedTurns_.end() && turn <= observed->second) {
         return false;
     }
-    lastObservedTurns_[key] = turn;
     const bool changed =
         relationships_.applyTurnFor(key, userInput, std::string(), turn);
+    if (changed) {
+        lastObservedTurns_[key] = turn;
+        ++revision_;
+    }
+    return changed;
+}
+
+bool MemoryBank::observeReply(const std::string& target,
+                              const std::string& assistantReply) {
+    if (trim(assistantReply).empty()) {
+        return false;
+    }
+    const std::string key = trim(target).empty() ? std::string("player") : trim(target);
+    const int turn = std::max(1, currentTurn_);
+    const bool changed =
+        relationships_.applyTurnFor(key, std::string(), assistantReply, turn);
     if (changed) {
         ++revision_;
     }
@@ -1205,6 +1224,23 @@ std::string MemoryBank::sanitizeRole(const std::string& role) {
     return out;
 }
 
+std::string MemoryBank::sanitizeSpeakerId(const std::string& id) {
+    const std::string cleaned = trim(id);
+    std::string out;
+    out.reserve(cleaned.size());
+    for (std::size_t i = 0; i < cleaned.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(cleaned[i]);
+        if (c == '|' || c == '\n' || c == '\r' || c == '\t') {
+            out.push_back(' ');
+        } else if (c < 0x80) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return trim(out);
+}
+
 std::string MemoryBank::roleFromPersona(const std::string& displayName,
                                         const std::string& configPath) {
     std::string role = sanitizeRole(displayName);
@@ -1245,8 +1281,12 @@ double MemoryBank::weightFromEmotion(const std::string& emotion) {
     if (emotion == "恐惧") {
         return 0.9;
     }
-    if (emotion == "愉悦" || emotion == "愤怒") {
+    if (emotion == "愉悦" || emotion == "高兴" || emotion == "愤怒") {
         return 0.8;
+    }
+    if (emotion == "悲伤" || emotion == "担忧" || emotion == "忧虑" ||
+        emotion == "沉重") {
+        return 0.6;
     }
     return 0.2;
 }
@@ -1391,12 +1431,16 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
                                  const std::string& location,
                                  const std::string& gameTime,
                                  double importance) {
+    const std::string storedText = sanitizeField(text);
+    if (storedText.empty()) {
+        return false;
+    }
     if (importance < 0.0) {
         importance = weight;
     }
     bool ok = true;
     if (records_.size() >= kMaxRecords) {
-        indexRecord(text);
+        indexRecord(storedText);
         const std::size_t drop = records_.size() - kMaxRecords;
         records_.erase(records_.begin(),
                        records_.begin() + static_cast<std::ptrdiff_t>(drop));
@@ -1406,15 +1450,15 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
         if (!openAppendStream()) {
             return false;
         }
-        appendOut_ << text << "\n";
+        appendOut_ << storedText << "\n";
         appendOut_.flush();
         if (!appendOut_) {
             return false;
         }
-        indexRecord(text);
+        indexRecord(storedText);
     }
-    addToHot(text, weight, appearanceID, speakerId, eventType, location, gameTime,
-             importance);
+    addToHot(storedText, weight, appearanceID, speakerId, eventType, location,
+             gameTime, importance);
     compressLayers();
     rewriteLayerFiles();
     ++revision_;
@@ -1455,7 +1499,7 @@ bool MemoryBank::compressLayers() {
             continue;
         }
         LayerRecord warm = rec;
-        warm.text = applyWarmSummary(rec.text);
+        warm.text = sanitizeField(applyWarmSummary(rec.text));
         fillTermFreq(&warm);
         warm_.push_back(warm);
         changed = true;
@@ -1468,7 +1512,7 @@ bool MemoryBank::compressLayers() {
         std::vector<LayerRecord> packed(warm_.begin(),
                                         warm_.begin() + static_cast<std::ptrdiff_t>(overflow));
         LayerRecord cold;
-        cold.text = applyColdSummary(packed);
+        cold.text = sanitizeField(applyColdSummary(packed));
         cold.emotionalWeight = packed.front().emotionalWeight;
         cold.bornTurn = packed.front().bornTurn;
         cold.appearanceID = packed.front().appearanceID;
@@ -1507,7 +1551,7 @@ bool MemoryBank::rewriteLayerFile(const std::string& path,
             << sanitizeField(records[i].location) << "|"
             << sanitizeField(records[i].gameTime) << "|"
             << formatWeight(records[i].importance) << "|"
-            << records[i].text << "\n";
+            << sanitizeField(records[i].text) << "\n";
         if (!out) {
             return false;
         }
@@ -1603,6 +1647,10 @@ bool MemoryBank::loadLayerFile(const std::string& path, std::vector<LayerRecord>
         }
         if (rec.importance <= 0.0) {
             rec.importance = rec.emotionalWeight;
+        }
+        rec.text = sanitizeField(rec.text);
+        if (rec.speakerId.empty()) {
+            rec.speakerId = speakerFromText(rec.text);
         }
         fillTermFreq(&rec);
         records->push_back(rec);
@@ -1763,7 +1811,7 @@ std::string MemoryBank::sanitizeField(const std::string& text) {
             out[i] = ' ';
         }
     }
-    return out;
+    return InputValidator::neutralizeChatMl(out);
 }
 
 bool MemoryBank::isMeaningfulToken(const std::string& token) {
@@ -1894,7 +1942,7 @@ std::string MemoryBank::speakerFromText(const std::string& text) {
     if (colon == std::string::npos || colon == 0 || colon > 24) {
         return std::string();
     }
-    return sanitizeRole(text.substr(0, colon));
+    return sanitizeSpeakerId(text.substr(0, colon));
 }
 
 std::string MemoryBank::joinPrefixed(const std::vector<std::string>& lines, Layer) {

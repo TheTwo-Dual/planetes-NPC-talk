@@ -41,6 +41,7 @@ target_link_libraries(stage2_knowledgebase_test PRIVATE knowledge_base)
 
 add_library(dialogue_memory STATIC src/DialogueMemory.cpp)
 target_include_directories(dialogue_memory PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(dialogue_memory PUBLIC input_validator)
 
 add_executable(stage6_memory_test tests/stage6_memory_test.cpp)
 target_link_libraries(stage6_memory_test PRIVATE dialogue_memory)
@@ -65,7 +66,7 @@ target_link_libraries(stage8_lorebook_test PRIVATE lorebook)
 
 add_library(memory_bank STATIC src/MemoryBank.cpp src/MemoryFacts.cpp src/RelationshipBook.cpp)
 target_include_directories(memory_bank PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(memory_bank PUBLIC tokenizer)
+target_link_libraries(memory_bank PUBLIC tokenizer input_validator)
 
 add_executable(stage9_memory_bank_test tests/stage9_memory_bank_test.cpp)
 target_link_libraries(stage9_memory_bank_test PRIVATE memory_bank)
@@ -112,7 +113,7 @@ add_library(llm STATIC
     src/JsonReply.cpp
 )
 target_include_directories(llm PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(llm PUBLIC knowledge_base dialogue_memory user_profile persona lorebook feature_flags memory_bank game_context action_parser)
+target_link_libraries(llm PUBLIC knowledge_base dialogue_memory user_profile persona lorebook feature_flags memory_bank game_context action_parser input_validator)
 
 if(EDAI_ENABLE_LLAMA)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt")
