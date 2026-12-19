@@ -1,6 +1,8 @@
 #ifndef EDAI_MEMORY_BANK_H
 #define EDAI_MEMORY_BANK_H
 
+#include "MemoryFacts.h"
+#include "RelationshipBook.h"
 #include "Tokenizer.h"
 
 #include <cstdint>
@@ -26,6 +28,15 @@ public:
         std::string location;
         std::string gameTime;
         double importance = 0.5;
+    };
+
+    struct ScheduleEntry {
+        int dueTurn = 0;
+        std::string text;
+        std::string gameTime;
+        std::string location;
+        double importance = 0.5;
+        bool fired = false;
     };
 
     struct Hit {
@@ -96,6 +107,43 @@ public:
                       const std::string& emotion, const std::string& appearanceID);
     bool appendEvent(const MemoryEvent& event);
 
+    // Structured facts live beside the episodic Hot/Warm/Cold transcript.
+    bool addFact(const MemoryFacts::Fact& fact);
+    bool markFactStatus(const std::string& subject, const std::string& predicate,
+                        const std::string& object, const std::string& status);
+    std::vector<MemoryFacts::Fact> searchFacts(const std::string& query, int topK = 4,
+                                               bool activeOnly = true) const;
+    std::string formatFacts(const std::string& query, int topK = 4,
+                            int tokenBudget = 180) const;
+    bool recordTurnFacts(const std::string& userInput,
+                         const std::string& assistantReply,
+                         const std::string& gameTime,
+                         const std::string& location);
+
+    RelationshipBook::Relation relation(const std::string& target) const;
+    std::string formatRelations(const std::string& target,
+                                int tokenBudget = 120) const;
+    bool observePlayerTurn(const std::string& userInput);
+    bool observeTurn(const std::string& target, const std::string& userInput);
+    // Applies the NPC-side part of a relationship turn (for example a refusal).
+    bool observeReply(const std::string& target, const std::string& assistantReply);
+    bool recordScheduleEvent(const std::string& text, const std::string& gameTime,
+                             const std::string& location, double importance = 0.5);
+    bool recordOverheard(const std::string& speakerId, const std::string& text,
+                         const std::string& topic, const std::string& gameTime,
+                         const std::string& location, double confidence = 0.45);
+    bool hearGossip(const MemoryFacts::Fact& fact, const std::string& from,
+                    double decay = 0.75, int maxHops = 3);
+    bool recordRelationshipEvent(const std::string& target,
+                                  const std::string& action,
+                                  const std::string& detail = std::string(),
+                                  double importance = 0.6);
+    bool addSchedule(int dueTurn, const std::string& text,
+                     const std::string& gameTime, const std::string& location,
+                     double importance = 0.5);
+    std::vector<MemoryEvent> advanceSchedule(int turn, bool playerPresent);
+    std::vector<ScheduleEntry> scheduleEntries() const;
+
     std::vector<Hit> search(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchWarm(const std::string& query, int topK = 3) const;
     std::vector<Hit> searchCold(const std::string& query, int topK = 1) const;
@@ -137,6 +185,9 @@ public:
 
     static ToolCall parseSearchMemory(const std::string& text);
     static std::string sanitizeRole(const std::string& role);
+    // Speaker IDs may be Chinese names or "npc:xxx"; only file-breaking
+    // characters are normalized, so NPC-to-NPC logs keep their identity.
+    static std::string sanitizeSpeakerId(const std::string& id);
     // Stable ASCII role for a persona: display name, then config file stem,
     // then a short hash for non-ASCII names without a usable file stem.
     static std::string roleFromPersona(const std::string& displayName,
@@ -172,6 +223,8 @@ private:
     std::string role_;
     std::string directory_;
     std::string filePath_;
+    MemoryFacts facts_;
+    RelationshipBook relationships_;
     std::string currentSpeaker_;
     std::string currentAppearance_;
     Tokenizer tokenizer_;
@@ -181,7 +234,9 @@ private:
     std::vector<LayerRecord> hot_;
     std::vector<LayerRecord> warm_;
     std::vector<LayerRecord> cold_;
+    std::vector<ScheduleEntry> schedule_;
     int currentTurn_;
+    std::map<std::string, int> lastObservedTurns_;
     std::uint64_t revision_;
     bool enableLlmSummary_;
     std::function<std::string(const std::string&)> warmSummarizer_;
@@ -190,6 +245,10 @@ private:
     void indexRecord(const std::string& text);
     void rebuildIndex();
     bool rewriteFile() const;
+    bool writeImpression(int turn);
+    bool loadSchedule();
+    bool flushSchedule() const;
+    std::string scheduleFilePath() const;
     bool openAppendStream();
     void closeAppendStream() const;
     bool persistNewRecord(const std::string& text, double weight,

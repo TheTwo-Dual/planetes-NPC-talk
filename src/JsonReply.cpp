@@ -17,6 +17,34 @@ std::string trim(const std::string& text) {
     return text.substr(start, end - start + 1);
 }
 
+std::string escapeJson(const std::string& text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    static const char kHex[] = "0123456789abcdef";
+                    out += "\\u00";
+                    out.push_back(kHex[(c >> 4) & 0x0F]);
+                    out.push_back(kHex[c & 0x0F]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
 void skipWs(const std::string& text, std::size_t* pos) {
     while (*pos < text.size() &&
            std::isspace(static_cast<unsigned char>(text[*pos])) != 0) {
@@ -118,6 +146,11 @@ bool parseString(const std::string& text, std::size_t* pos, std::string* out) {
                             *pos = saved;
                             cp = 0xFFFD;
                         }
+                    }
+                    // A lone surrogate is not valid UTF-8; keep the output
+                    // valid by replacing it instead of encoding a surrogate.
+                    if (cp >= 0xD800 && cp <= 0xDFFF) {
+                        cp = 0xFFFD;
                     }
                     appendUtf8(cp, out);
                     break;
@@ -416,6 +449,41 @@ JsonReply JsonReply::parse(const std::string& text) {
     reply.ok = true;
     reply.error.clear();
     return reply;
+}
+
+std::string JsonReply::toJson() const {
+    std::string out = "{\"action\":\"" + escapeJson(action) + "\",\"dialogue\":\"" +
+                      escapeJson(dialogue) + "\"";
+    if (!emotion.empty()) {
+        out += ",\"emotion\":\"" + escapeJson(emotion) + "\"";
+    }
+    if (hasState) {
+        std::string stateOut;
+        auto appendField = [&](const char* key, const std::string& value) {
+            if (value.empty()) {
+                return;
+            }
+            if (!stateOut.empty()) {
+                stateOut += ",";
+            }
+            stateOut += "\"";
+            stateOut += key;
+            stateOut += "\":\"";
+            stateOut += escapeJson(value);
+            stateOut += "\"";
+        };
+        appendField("gameTime", state.gameTime);
+        appendField("npcLocation", state.npcLocation);
+        appendField("npcState", state.npcState);
+        appendField("playerState", state.playerState);
+        appendField("weather", state.weather);
+        appendField("lastEvent", state.lastEvent);
+        if (!stateOut.empty()) {
+            out += ",\"state\":{" + stateOut + "}";
+        }
+    }
+    out += "}";
+    return out;
 }
 
 std::string JsonReply::render(bool emoteStyle) const {

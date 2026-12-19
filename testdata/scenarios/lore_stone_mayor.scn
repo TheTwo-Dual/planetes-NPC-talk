@@ -1,0 +1,12 @@
+# 村长看不透石头，只能给出不完美的本地线索。
+name=看不透的石头
+persona=mayor.txt
+
+turn=你见过这样的石头吗？
+mock_reply={"action":"凑近看了看","dialogue":"孩子啊，这石头我看不透。县里的老祭司或许见过，可他三年前就走了。来路不明的东西，别轻易拿给商人看。","emotion":"为难"}
+expect_json=true
+expect_contains=看不透
+expect_contains=老祭司
+expect_not_contains=卫星
+expect_not_contains=文明轮回
+expect_prompt_contains=村长

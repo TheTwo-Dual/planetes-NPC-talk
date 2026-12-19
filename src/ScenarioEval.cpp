@@ -1,5 +1,6 @@
 #include "ScenarioEval.h"
 
+#include "DialogueMemory.h"
 #include "FeatureFlags.h"
 #include "MemoryBank.h"
 #include "MockLlmEngine.h"
@@ -101,7 +102,7 @@ void checkString(ScenarioResult* result, int turn, const std::string& check,
         return;
     }
     addFailure(result, turn, check,
-               "expected "" + expected + "", got "" + shorten(actual) + """);
+               "expected \"" + expected + "\", got \"" + shorten(actual) + "\"");
 }
 
 void checkInt(ScenarioResult* result, int turn, const std::string& check,
@@ -126,6 +127,78 @@ bool parseBool(const std::string& value, bool* out) {
     }
     return false;
 }
+
+std::vector<std::string> splitAll(const std::string& text, char sep) {
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t pos = text.find(sep, start);
+        if (pos == std::string::npos) {
+            parts.push_back(trim(text.substr(start)));
+            break;
+        }
+        parts.push_back(trim(text.substr(start, pos - start)));
+        start = pos + 1;
+    }
+    return parts;
+}
+
+bool factMatches(const MemoryFacts::Fact& fact, const std::string& spec,
+                 const std::string& requiredStatus) {
+    const std::vector<std::string> parts = splitAll(spec, ':');
+    if (parts.size() >= 2 && !parts[0].empty() && !parts[1].empty()) {
+        if (fact.predicate != parts[0]) {
+            return false;
+        }
+        if (fact.object.find(parts[1]) == std::string::npos) {
+            return false;
+        }
+    } else {
+        const std::string needle = parts.empty() ? spec : parts[0];
+        if (fact.text.find(needle) == std::string::npos &&
+            fact.object.find(needle) == std::string::npos &&
+            fact.predicate.find(needle) == std::string::npos) {
+            return false;
+        }
+    }
+    if (!requiredStatus.empty() && fact.status != requiredStatus) {
+        return false;
+    }
+    return true;
+}
+
+std::string dumpFacts(const std::vector<MemoryFacts::Fact>& facts) {
+    std::ostringstream oss;
+    for (std::size_t i = 0; i < facts.size(); ++i) {
+        if (i > 0) {
+            oss << "；";
+        }
+        oss << facts[i].predicate << ":" << facts[i].object << ":"
+            << facts[i].status;
+    }
+    return oss.str();
+}
+
+void checkFact(ScenarioResult* result, int turn, const std::string& check,
+               const std::vector<MemoryFacts::Fact>& facts, const std::string& spec,
+               bool expectedPresent, const std::string& requiredStatus) {
+    ++result->checks;
+    bool found = false;
+    for (std::size_t i = 0; i < facts.size(); ++i) {
+        if (factMatches(facts[i], spec, requiredStatus)) {
+            found = true;
+            break;
+        }
+    }
+    if (found == expectedPresent) {
+        ++result->passed;
+        return;
+    }
+    addFailure(result, turn, check,
+               std::string(expectedPresent ? "missing fact [" : "unexpected fact [") +
+                   spec + "] facts=[" + dumpFacts(facts) + "]");
+}
+
 
 bool parseInt(const std::string& value, int* out) {
     if (value.empty()) {
@@ -199,6 +272,10 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 }
                 return false;
             }
+        } else if (key == "game_time") {
+            scenario->gameTime = value;
+        } else if (key == "location") {
+            scenario->location = value;
         } else if (key == "memory") {
             std::string role;
             std::string text;
@@ -217,10 +294,13 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
         } else if (key == "intent_reply" || key == "mock_reply" ||
                    key == "expect_json" || key == "expect_contains" ||
                    key == "expect_not_contains" || key == "expect_prompt_contains" ||
+                   key == "expect_fact" || key == "expect_no_fact" ||
+                   key == "expect_fact_status" ||
                    key == "expect_action_tool" || key == "expect_action_item" ||
                    key == "expect_quest_tool" || key == "expect_quest_name" ||
                    key == "expect_memory_tool" || key == "expect_tool_query" ||
-                   key == "expect_affection") {
+                   key == "expect_affection" || key == "expect_trust" ||
+                   key == "expect_relation_debt" || key == "expect_grudge") {
             if (scenario->turns.empty()) {
                 if (error != nullptr) {
                     *error = "line " + std::to_string(lineNo) + ": " + key +
@@ -247,6 +327,12 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 turn.expectNotContains.push_back(value);
             } else if (key == "expect_prompt_contains") {
                 turn.expectPromptContains.push_back(value);
+            } else if (key == "expect_fact") {
+                turn.expectFact.push_back(value);
+            } else if (key == "expect_no_fact") {
+                turn.expectNoFact.push_back(value);
+            } else if (key == "expect_fact_status") {
+                turn.expectFactStatus.push_back(value);
             } else if (key == "expect_action_tool") {
                 bool expected = false;
                 if (!parseBool(value, &expected)) {
@@ -283,6 +369,30 @@ bool ScenarioEval::load(const std::string& path, Scenario* scenario, std::string
                 turn.expectMemoryTool = expected ? 1 : 0;
             } else if (key == "expect_tool_query") {
                 turn.expectToolQuery = value;
+            } else if (key == "expect_trust") {
+                if (!parseInt(value, &turn.expectTrust)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_trust must be an integer";
+                    }
+                    return false;
+                }
+            } else if (key == "expect_relation_debt") {
+                if (!parseInt(value, &turn.expectRelationDebt)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_relation_debt must be an integer";
+                    }
+                    return false;
+                }
+            } else if (key == "expect_grudge") {
+                if (!parseInt(value, &turn.expectGrudge)) {
+                    if (error != nullptr) {
+                        *error = "line " + std::to_string(lineNo) +
+                                 ": expect_grudge must be an integer";
+                    }
+                    return false;
+                }
             } else {
                 if (!parseInt(value, &turn.expectAffection)) {
                     if (error != nullptr) {
@@ -345,9 +455,13 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
     flags.enableFunctionCall = scenario.enableTools;
     flags.enableJsonOutput = true;
     flags.enableEmote = true;
+    GameContext context;
+    context.gameTime = scenario.gameTime;
+    context.npcLocation = scenario.location;
     PromptBuilder builder;
     builder.setPersona(&persona);
     builder.setFlags(flags);
+    builder.setGameContext(context);
 
     MemoryBank memory("scenario", workDir);
     memory.clear();
@@ -355,6 +469,7 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         memory.appendMemory(scenario.seedMemory[i].first, scenario.seedMemory[i].second,
                             "平静");
     }
+    DialogueMemory dialogueMemory(2, MemoryMode::WINDOW_WITH_SUMMARY);
 
     MockLlmEngine* mock = dynamic_cast<MockLlmEngine*>(engine);
     if (mock != nullptr) {
@@ -367,6 +482,7 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
     generator.setMemoryBank(&memory);
     generator.setAutoMemoryWriteback(true);
     generator.setFlags(flags);
+    generator.setGameContextTarget(&context);
     generator.setWarningStream(&warnings);
 
     for (std::size_t i = 0; i < scenario.turns.size(); ++i) {
@@ -382,10 +498,12 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
             }
         }
         persona.applyUserInput(turn.user);
+        generator.setGameContext(context);
         memory.appendMemory("user", turn.user, "平静");
         const std::vector<KnowledgeBase::Hit> noHits;
         const ResponseGenerator::GenerateResult reply =
-            generator.generateWithContext(turn.user, noHits);
+            generator.generateWithContext(turn.user, noHits, nullptr,
+                                          &dialogueMemory, "平静");
         const std::string visible =
             reply.displayText.empty() ? reply.text : reply.displayText;
 
@@ -407,6 +525,31 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         for (std::size_t j = 0; j < turn.expectPromptContains.size(); ++j) {
             checkContains(&result, turnNo, "prompt_contains", reply.prompt,
                           turn.expectPromptContains[j]);
+        }
+        // Assertions inspect the whole fact store. Query-ranked search is for
+        // prompt injection, not for deciding whether a fact exists.
+        const std::vector<MemoryFacts::Fact> allFacts =
+            memory.searchFacts("", 4096, false);
+        const std::vector<MemoryFacts::Fact> activeFacts =
+            memory.searchFacts("", 4096, true);
+        for (std::size_t j = 0; j < turn.expectFact.size(); ++j) {
+            checkFact(&result, turnNo, "fact", allFacts, turn.expectFact[j], true, "");
+        }
+        for (std::size_t j = 0; j < turn.expectNoFact.size(); ++j) {
+            checkFact(&result, turnNo, "no_fact", activeFacts, turn.expectNoFact[j],
+                      false, "");
+        }
+        for (std::size_t j = 0; j < turn.expectFactStatus.size(); ++j) {
+            const std::vector<std::string> parts = splitAll(turn.expectFactStatus[j], ':');
+            if (parts.size() < 3) {
+                ++result.checks;
+                addFailure(&result, turnNo, "fact_status",
+                           "expected predicate:object:status, got " +
+                               turn.expectFactStatus[j]);
+                continue;
+            }
+            const std::string spec = parts[0] + ":" + parts[1];
+            checkFact(&result, turnNo, "fact_status", allFacts, spec, true, parts[2]);
         }
         if (turn.expectActionTool >= 0) {
             checkBool(&result, turnNo, "action_tool", turn.expectActionTool != 0,
@@ -436,6 +579,17 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
             checkInt(&result, turnNo, "affection", turn.expectAffection,
                      persona.affection());
         }
+        const RelationshipBook::Relation relation = memory.relation("player");
+        if (turn.expectTrust != -999) {
+            checkInt(&result, turnNo, "trust", turn.expectTrust, relation.trust);
+        }
+        if (turn.expectRelationDebt != -999) {
+            checkInt(&result, turnNo, "relation_debt", turn.expectRelationDebt,
+                     relation.debt);
+        }
+        if (turn.expectGrudge != -999) {
+            checkInt(&result, turnNo, "grudge", turn.expectGrudge, relation.grudge);
+        }
 
         ScenarioTurnResult turnResult;
         turnResult.turn = turnNo;
@@ -451,9 +605,28 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         turnResult.questName = reply.questName;
         turnResult.usedMemoryTool = reply.usedMemoryTool;
         turnResult.toolQuery = reply.toolQuery;
+        for (std::size_t j = 0; j < allFacts.size(); ++j) {
+            turnResult.facts.push_back(allFacts[j].predicate + ":" +
+                                       allFacts[j].object + ":" +
+                                       allFacts[j].status);
+        }
         turnResult.affection = persona.affection();
+        turnResult.trust = relation.trust;
+        turnResult.relationDebt = relation.debt;
+        turnResult.grudge = relation.grudge;
         result.turnResults.push_back(turnResult);
 
+        if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused &&
+            reply.mode != ResponseGenerator::GenerateMode::SecurityBlocked) {
+            const std::string plainReply =
+                reply.emoteDialogue.empty() ? reply.text : reply.emoteDialogue;
+            const std::string historyReply =
+                reply.jsonParsed && !reply.canonicalJson.empty()
+                    ? reply.canonicalJson
+                    : plainReply;
+            dialogueMemory.addUser(turn.user);
+            dialogueMemory.addAssistant(historyReply, plainReply);
+        }
         if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {
             persona.applyTalkTurn("平静");
         }

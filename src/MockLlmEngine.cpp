@@ -252,7 +252,8 @@ std::string MockLlmEngine::extractFirstReference(const std::string& prompt) {
 
 std::string MockLlmEngine::extractUserLine(const std::string& prompt) {
     const std::string marker = "<|im_start|>user\n";
-    const std::size_t start = prompt.find(marker);
+    // The prompt can contain few-shot or history user turns; inspect the last one.
+    const std::size_t start = prompt.rfind(marker);
     if (start == std::string::npos) {
         return std::string();
     }

@@ -1,5 +1,6 @@
 #include "PromptBuilder.h"
 
+#include "InputValidator.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
@@ -37,6 +38,34 @@ struct TokenEstimateCache {
 TokenEstimateCache& tokenEstimateCache() {
     static TokenEstimateCache cache;
     return cache;
+}
+
+std::string fitChatMlHistory(const std::string& history, int budgetTokens) {
+    if (history.empty() || budgetTokens <= 0) {
+        return std::string();
+    }
+    // History blocks are complete <|im_start|>...<|im_end|> messages. Drop
+    // whole old messages instead of truncating inside an assistant JSON line.
+    std::vector<std::string> blocks;
+    std::size_t start = history.find("<|im_start|>");
+    while (start != std::string::npos) {
+        const std::size_t next = history.find("<|im_start|>", start + 1);
+        blocks.push_back(history.substr(
+            start, next == std::string::npos ? std::string::npos : next - start));
+        start = next;
+    }
+    if (blocks.empty()) {
+        return std::string();
+    }
+    std::string out;
+    for (std::size_t i = blocks.size(); i-- > 0;) {
+        const std::string candidate = blocks[i] + out;
+        if (PromptBuilder::estimateTokens(candidate) > budgetTokens) {
+            break;
+        }
+        out = candidate;
+    }
+    return out;
 }
 
 }  // namespace
@@ -261,8 +290,12 @@ std::string PromptBuilder::emoteInstruction() const {
 
 std::string PromptBuilder::jsonOutputInstruction() const {
     return "只输出一个 JSON 对象，不要 Markdown、解释或 JSON 之外的文字。\n"
-           "字段：\"action\"（动作/神态，5 字以内，可空）、\"dialogue\"（纯对话）、"
-           "\"emotion\"（可选）、\"state\"（可选，键：time/location/npcState/playerState/weather/event）。\n"
+           "字段顺序固定为 action, dialogue, emotion, state。\n"
+           "\"action\"：动作/神态，字符串，可为空，建议 5 个汉字以内。\n"
+           "\"dialogue\"：必填，纯对话字符串，不能为空，不写动作括号或 JSON。\n"
+           "\"emotion\"：可选，字符串。\n"
+           "\"state\"：可选，对象，只写本轮变化；值必须是字符串，键只允许 "
+           "gameTime/npcLocation/npcState/playerState/weather/lastEvent。\n"
            "示例：{\"action\":\"擦了擦汗\",\"dialogue\":\"这炉火太旺了，你稍等。\","
            "\"emotion\":\"平静\",\"state\":{\"npcState\":\"打铁中\"}}\n"
            "只输出一个 JSON 对象。";
@@ -366,7 +399,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     }
 
     std::string toolResultBlock;
-    if (!chitchat && !toolResults.empty()) {
+    // A tool result is a fact the NPC must know this turn, even for short
+    // chitchat such as "这把剑给你".
+    if (!toolResults.empty()) {
         toolResultBlock = "【工具结果】" + toolResults;
     }
 
@@ -393,12 +428,25 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         loreBlock = lorebook->formatMatches(userInput);
     }
 
+    std::string factBlock;
+    std::string relationBlock;
+    if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
+        const int factBudget = std::min(180, std::max(60, budget.memory / 2));
+        factBlock = memoryBank_->formatFacts(userInput, 4, factBudget);
+        const std::string relationTarget =
+            partner_.id.empty() ? std::string("player") : partner_.id;
+        relationBlock = memoryBank_->formatRelations(relationTarget, 120);
+    }
+
+    std::string lifeBlock = formatLifeMemories(persona, userInput, 3, 160);
+
     std::string memoryBlock;
     if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
         if (!recalledMemories.empty() && recalledMemories != "search_memory") {
             // 工具命中结果：直接注入第二轮回忆，避免重复检索。
             memoryBlock = recalledMemories;
-            lastMemoryTokens_ = MemoryBank::estimateTokens(memoryBlock);
+            lastMemoryTokens_ = MemoryBank::estimateTokens(memoryBlock) +
+                                estimateTokens(relationBlock);
         } else {
             const bool includeCold = !recalledMemories.empty();
             const std::string appearance = partner_.appearanceID.empty()
@@ -408,12 +456,20 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             // Keep enough room for a hot line plus a cold low-confidence
             // impression on small contexts, without exceeding the old 0.3*nCtx cap.
             const int memoryFloor = std::min(150, config_.nCtx * 3 / 10);
-            injectionBudget.tokens = std::max(budget.memory, memoryFloor);
+            const int factTokens = estimateTokens(factBlock);
+            const int relationTokens = estimateTokens(relationBlock);
+            injectionBudget.tokens =
+                std::max(1, budget.memory - factTokens - relationTokens);
+            if (injectionBudget.tokens < memoryFloor) {
+                injectionBudget.tokens =
+                    std::max(1, memoryFloor - factTokens - relationTokens);
+            }
             injectionBudget.includeCold = includeCold;
             injectionBudget.appearanceID = appearance;
             const MemoryBank::PromptInjection injection =
                 memoryBank_->buildPromptInjection(userInput, injectionBudget);
-            lastMemoryTokens_ = injection.tokens;
+            lastMemoryTokens_ = injection.tokens + estimateTokens(factBlock) +
+                                relationTokens;
             memoryBlock = injection.text;
         }
     } else if (flags_.enableMemoryBank && !recalledMemories.empty()) {
@@ -437,7 +493,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         history = memory->formatChatMl();
     }
 
-    std::string userBlock = userInput;
+    std::string userBlock = InputValidator::neutralizeChatMl(userInput);
 
     // ---- 分区裁剪 ----
     // 无界模块始终裁剪。Persona / 安全 / GameContext 是身份骨架，
@@ -454,6 +510,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             lastTrimmedEntries_ += before - after;
         }
     };
+    trimAndCount(&lifeBlock, std::max(40, budget.persona / 2), TrimPolicy::Truncate);
+    trimAndCount(&relationBlock, std::max(40, budget.memory / 4), TrimPolicy::Truncate);
+    trimAndCount(&factBlock, std::max(40, budget.memory / 2), TrimPolicy::Truncate);
     trimAndCount(&windowBlock, budget.window, TrimPolicy::DropEntries);
     trimAndCount(&loreBlock, budget.lorebook, TrimPolicy::DropEntries);
     trimAndCount(&refsBlock, budget.knowledge, TrimPolicy::DropEntries);
@@ -461,7 +520,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
 
     const bool hardCap = config_.nCtx >= 1024;
     if (hardCap) {
-        history = fitToBudget(history, budget.window, TrimPolicy::DropEntries);
+        history = fitChatMlHistory(history, budget.window);
         if (estimateTokens(memoryBlock) > budget.memory) {
             memoryBlock = fitToBudget(memoryBlock, budget.memory, TrimPolicy::Truncate);
         }
@@ -474,6 +533,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             oss << secHead << "\n";
         }
         oss << personaBlock << "\n";
+        if (!lifeBlock.empty()) {
+            oss << lifeBlock << "\n";
+        }
         if (!jsonBlock.empty()) {
             oss << jsonBlock << "\n";
         }
@@ -495,6 +557,12 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         }
         if (!loreBlock.empty()) {
             oss << loreBlock << "\n";
+        }
+        if (!relationBlock.empty()) {
+            oss << relationBlock << "\n";
+        }
+        if (!factBlock.empty()) {
+            oss << factBlock << "\n";
         }
         if (!memoryBlock.empty()) {
             oss << memoryBlock << "\n";
@@ -567,7 +635,9 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             } else if (!windowBlock.empty()) {
                 windowBlock = shrink(windowBlock, 0.6);
             } else if (!history.empty()) {
-                history = shrink(history, 0.6);
+                const int target = std::max(1, static_cast<int>(
+                                                   estimateTokens(history) * 0.6));
+                history = fitChatMlHistory(history, target);
             } else if (!memoryBlock.empty()) {
                 memoryBlock = shrink(memoryBlock, 0.6);
             } else if (!toolResultBlock.empty()) {
@@ -591,6 +661,80 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
               << "，预算=" << lastBudgetTotal_
               << "，裁剪了 " << lastTrimmedEntries_ << " 条。" << std::endl;
     return prompt;
+}
+
+
+std::string PromptBuilder::formatLifeMemories(const Persona* persona,
+                                              const std::string& query,
+                                              int maxItems, int tokenBudget) {
+    if (persona == nullptr || !persona->loaded() || maxItems <= 0 || tokenBudget <= 0) {
+        return std::string();
+    }
+    const std::vector<std::string>& memories = persona->lifeMemories();
+    if (memories.empty()) {
+        return std::string();
+    }
+
+    Tokenizer tokenizer;
+    const std::vector<std::string> queryTokens = tokenizer.tokenize(query).allTokens;
+    struct Ranked {
+        std::string text;
+        int score;
+        std::size_t order;
+    };
+    std::vector<Ranked> ranked;
+    for (std::size_t i = 0; i < memories.size(); ++i) {
+        int score = 0;
+        for (std::size_t j = 0; j < queryTokens.size(); ++j) {
+            if (queryTokens[j].size() < 2) {
+                continue;
+            }
+            if (memories[i].find(queryTokens[j]) != std::string::npos) {
+                score += 2;
+            }
+        }
+        Ranked entry;
+        entry.text = memories[i];
+        entry.score = score;
+        entry.order = i;
+        ranked.push_back(entry);
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+        if (a.score != b.score) {
+            return a.score > b.score;
+        }
+        return a.order < b.order;
+    });
+    if (ranked.empty() || ranked.front().score == 0) {
+        // No topical match: keep the character's strongest authored anchors.
+        ranked.clear();
+        for (std::size_t i = 0; i < memories.size() && static_cast<int>(i) < 3; ++i) {
+            Ranked entry;
+            entry.text = memories[i];
+            entry.score = 0;
+            entry.order = i;
+            ranked.push_back(entry);
+        }
+    }
+
+    std::ostringstream out;
+    out << "【你的人生记忆】\n";
+    int used = estimateTokens("【你的人生记忆】");
+    int added = 0;
+    for (std::size_t i = 0; i < ranked.size() && added < maxItems; ++i) {
+        const std::string line = "- " + ranked[i].text;
+        const int cost = estimateTokens(line);
+        if (used + cost > tokenBudget) {
+            break;
+        }
+        out << line << "\n";
+        used += cost;
+        ++added;
+    }
+    if (added == 0) {
+        return std::string();
+    }
+    return out.str();
 }
 
 void PromptBuilder::setPersona(const Persona* persona) {

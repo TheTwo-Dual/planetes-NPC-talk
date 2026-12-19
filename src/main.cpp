@@ -93,9 +93,14 @@ int main() {
     }
     MockLlmEngine mockEngine;
     const bool useMock = envTruthy("EDAI_LLM_MOCK");
-    LlamaCppEngine llamaEngine(llmConfig);
+    // Do not construct LlamaCppEngine in mock mode: its constructor loads the
+    // GGUF file, and mock runs must stay model-free.
+    std::unique_ptr<LlamaCppEngine> mainHolder;
+    if (!useMock) {
+        mainHolder.reset(new LlamaCppEngine(llmConfig));
+    }
     ILlmEngine* mainEngine = useMock ? static_cast<ILlmEngine*>(&mockEngine)
-                                     : static_cast<ILlmEngine*>(&llamaEngine);
+                                     : static_cast<ILlmEngine*>(mainHolder.get());
     std::unique_ptr<LlamaCppEngine> routerHolder;
     ILlmEngine* systemEngine = mainEngine;
     if (useMock) {
@@ -318,12 +323,19 @@ int main() {
         std::cout << "\n";
 
         // 步骤 10/10（写入 MemoryBank）已由 ResponseGenerator 内部完成；
-        // 这里只维护短期滑动窗口，避免重复写入。JSON 模式只存 dialogue。
+        // 这里只维护短期滑动窗口，避免重复写入。JSON 模式的 history 存规范
+        // JSON，摘要仍使用纯 dialogue。
         if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused &&
             reply.mode != ResponseGenerator::GenerateMode::SecurityBlocked) {
+            const std::string plainReply =
+                reply.emoteDialogue.empty() ? reply.text : reply.emoteDialogue;
+            const std::string historyReply =
+                flags.enableJsonOutput && reply.jsonParsed &&
+                        !reply.canonicalJson.empty()
+                    ? reply.canonicalJson
+                    : plainReply;
             memory.addUser(checked.sanitizedInput);
-            memory.addAssistant(reply.emoteDialogue.empty() ? reply.text
-                                                            : reply.emoteDialogue);
+            memory.addAssistant(historyReply, plainReply);
         }
         profile.save();
         if (personaLoaded) {

@@ -10,7 +10,7 @@ enum class MemoryMode {
 
 struct LlmConfig {
     bool enabled = true;
-    std::string modelPath = "models/qwen1_5-1_8b-chat-q4_k_m.gguf";
+    std::string modelPath = "models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
     std::string routerModelPath;
     // 17.6：Tifa 类 RP 默认 nCtx=8192 / nPredict=512（原 17.1 为 2048/256）。
     // 非法值回退仍用 2048/256，见 fromEnvOrDefaults 与 PromptBuilder::computeBudget。

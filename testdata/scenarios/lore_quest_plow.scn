@@ -1,0 +1,20 @@
+# 任务链：修犁头，第二轮追问进度。
+name=修犁头
+persona=smith.txt
+tools=true
+
+turn=帮我修一下犁头
+intent_reply={"action":"start_quest","quest":"修好犁头"}
+mock_reply={"action":"接过犁头","dialogue":"犁头崩了口，得重新锻。明天下午来取。","emotion":"平静"}
+expect_json=true
+expect_quest_tool=true
+expect_quest_name=修好犁头
+expect_contains=犁头
+expect_prompt_contains=老周
+
+turn=犁头修好了吗？
+mock_reply={"action":"指了指墙角","dialogue":"修好了，在墙角。拿去吧，别再磕石头。","emotion":"平静"}
+expect_json=true
+expect_quest_tool=false
+expect_contains=墙角
+expect_prompt_contains=修好犁头

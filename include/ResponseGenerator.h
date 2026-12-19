@@ -66,6 +66,7 @@ public:
         std::string displayText;
         bool jsonParsed;
         std::string jsonError;
+        std::string canonicalJson;
         std::string npcEmotion;
     };
 
@@ -129,7 +130,7 @@ private:
     ILlmEngine* intentEngine_;
     IntelligentCache* cache_;
     MemoryBank* memoryBank_;
-    PromptBuilder promptBuilder_;
+    mutable PromptBuilder promptBuilder_;
     const InputValidator* validator_;
     Persona* persona_;
     std::ostream* warningStream_;
@@ -151,7 +152,8 @@ private:
     ILlmEngine* resolveIntentEngine() const;
     void emitPipelineStep(int stage) const;
     void emitMemoryWriteback(const GenerateResult& result,
-                             const std::string& emotion) const;
+                             const std::string& emotion,
+                             const std::string& userInput) const;
 
     void initTemplates();
     std::string pick(const std::vector<std::string>& items) const;

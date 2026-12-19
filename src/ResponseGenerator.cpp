@@ -136,6 +136,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     result.displayText.clear();
     result.jsonParsed = false;
     result.jsonError.clear();
+    result.canonicalJson.clear();
     result.npcEmotion.clear();
     const std::string knowledge = hits.empty() ? std::string() : hits.front().sentence;
     const std::string cacheKey = cacheKeyFor(userInput, hits, memory);
@@ -175,7 +176,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
                 applyEmote(&result);
             }
             applyNaturalEnd(result.text);
-            emitMemoryWriteback(result, emotion);
+            emitMemoryWriteback(result, emotion, userInput);
             return result;
         }
     }
@@ -249,6 +250,19 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
                     (*warningStream_) << "[动作触发] 当前对话对象获得了: "
                                       << intent.argument << std::endl;
                 }
+                if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
+                    MemoryFacts::Fact item;
+                    item.subject = "player";
+                    item.predicate = "item";
+                    item.object = intent.argument;
+                    item.text = "玩家给了你" + intent.argument + "。";
+                    item.source = "witnessed";
+                    item.confidence = 0.95;
+                    item.importance = 0.8;
+                    item.gameTime = gameContext().gameTime;
+                    item.location = gameContext().npcLocation;
+                    memoryBank_->addFact(item);
+                }
                 toolResults = "已给予物品：" + intent.argument;
             } else if (intent.kind == IntentClassifier::Kind::StartQuest) {
                 result.usedQuestTool = true;
@@ -258,12 +272,36 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
                                       << std::endl;
                 }
                 if (flags_.enableMemoryBank && memoryBank_ != nullptr) {
-                    memoryBank_->appendMemory(
-                        "assistant", "【任务】开始任务：" + intent.argument, "平静");
+                    MemoryFacts::Fact quest;
+                    quest.subject = "player";
+                    quest.predicate = "quest";
+                    quest.object = intent.argument;
+                    quest.text = "玩家委托你：" + intent.argument + "。";
+                    quest.source = "witnessed";
+                    quest.confidence = 1.0;
+                    quest.importance = 0.9;
+                    quest.gameTime = gameContext().gameTime;
+                    quest.location = gameContext().npcLocation;
+                    memoryBank_->addFact(quest);
+                    MemoryBank::MemoryEvent event;
+                    event.text = "开始任务：" + intent.argument;
+                    event.speakerId = "assistant";
+                    event.eventType = "quest";
+                    event.location = gameContext().npcLocation;
+                    event.gameTime = gameContext().gameTime;
+                    event.importance = 0.9;
+                    memoryBank_->appendEvent(event);
                 }
                 toolResults = "已开始任务：" + intent.argument;
             }
         }
+    }
+
+    if (memoryBank_ != nullptr) {
+        const std::string target = promptBuilder_.dialoguePartner().id.empty()
+                                       ? "player"
+                                       : promptBuilder_.dialoguePartner().id;
+        memoryBank_->observeTurn(target, userInput);
     }
 
     // ---- Step 7/10 Prompt 拼装（PromptBuilder）---------------------------
@@ -282,7 +320,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         applyEmote(&result);
         applyNaturalEnd(result.text);
         emitStream(result.text, onToken);
-        emitMemoryWriteback(result, emotion);
+        emitMemoryWriteback(result, emotion, userInput);
         return result;
     }
     if (!engine_->isReady()) {
@@ -296,7 +334,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         applyEmote(&result);
         applyNaturalEnd(result.text);
         emitStream(result.text, onToken);
-        emitMemoryWriteback(result, emotion);
+        emitMemoryWriteback(result, emotion, userInput);
         return result;
     }
 
@@ -322,7 +360,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
             applyEmote(&result);
             applyNaturalEnd(result.text);
             emitStream(result.text, onToken);
-            emitMemoryWriteback(result, emotion);
+            emitMemoryWriteback(result, emotion, userInput);
             return result;
         }
 
@@ -352,7 +390,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
                     cache_->store(cacheKey, llmText);
                 }
                 emitStream(result.text, onToken);
-                emitMemoryWriteback(result, emotion);
+                emitMemoryWriteback(result, emotion, userInput);
                 return result;
             }
         } else {
@@ -372,7 +410,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         } else if (!directStream) {
             emitStream(result.text, onToken);
         }
-        emitMemoryWriteback(result, emotion);
+        emitMemoryWriteback(result, emotion, userInput);
         return result;
     } catch (const std::exception& ex) {
         result.fallbackReason = std::string("模型推理异常，已回退到模板模式：") + ex.what();
@@ -382,7 +420,7 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
         applyEmote(&result);
         applyNaturalEnd(result.text);
         emitStream(result.text, onToken);
-        emitMemoryWriteback(result, emotion);
+        emitMemoryWriteback(result, emotion, userInput);
         return result;
     }
 }
@@ -476,6 +514,7 @@ std::string ResponseGenerator::postProcess(const std::string& text) const {
     if (parsed.found) {
         if (gameContextTarget_ != nullptr) {
             StateParser::mergeInto(parsed.context, gameContextTarget_);
+            promptBuilder_.setGameContext(*gameContextTarget_);
             if (persona_ != nullptr) {
                 persona_->applyGameContext(*gameContextTarget_);
             }
@@ -502,9 +541,11 @@ bool ResponseGenerator::applyJsonReply(const std::string& raw,
     result->emoteAction = parsed.action;
     result->emoteDialogue = parsed.dialogue;
     result->displayText = parsed.render(flags_.enableEmote);
+    result->canonicalJson = parsed.toJson();
     result->npcEmotion = parsed.emotion;
     if (parsed.hasState && gameContextTarget_ != nullptr) {
         StateParser::mergeInto(parsed.state, gameContextTarget_);
+        promptBuilder_.setGameContext(*gameContextTarget_);
         if (persona_ != nullptr) {
             persona_->applyGameContext(*gameContextTarget_);
         }
@@ -650,7 +691,8 @@ void ResponseGenerator::emitPipelineStep(int stage) const {
 }
 
 void ResponseGenerator::emitMemoryWriteback(const GenerateResult& result,
-                                            const std::string& emotion) const {
+                                            const std::string& emotion,
+                                            const std::string& userInput) const {
     if (!autoMemoryWriteback_ || memoryBank_ == nullptr) {
         return;
     }
@@ -668,7 +710,22 @@ void ResponseGenerator::emitMemoryWriteback(const GenerateResult& result,
     if (stored.empty()) {
         return;
     }
-    memoryBank_->appendMemory("assistant", stored, emotion);
+    const GameContext& context = gameContext();
+    MemoryBank::MemoryEvent event;
+    event.text = "assistant: " + stored;
+    event.speakerId = "assistant";
+    event.eventType = "dialogue";
+    event.location = context.npcLocation;
+    event.gameTime = context.gameTime;
+    event.importance = MemoryBank::weightFromEmotion(emotion);
+    memoryBank_->appendEvent(event);
+    memoryBank_->recordTurnFacts(userInput, stored, context.gameTime,
+                                 context.npcLocation);
+    if (result.mode != GenerateMode::Cache) {
+        const std::string target = promptBuilder_.dialoguePartner().id;
+        memoryBank_->observeReply(target.empty() ? std::string("player") : target,
+                                  stored);
+    }
 }
 
 void ResponseGenerator::setGameContext(const GameContext& gameContext) {

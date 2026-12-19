@@ -1,0 +1,12 @@
+# 普通农民只能看到天象和收成，不知道太阳与魔力的秘密。
+name=日头与收成
+persona=farmer.txt
+
+turn=这两年太阳是不是不太对？
+mock_reply={"action":"抬头看天","dialogue":"日头是比往年毒，可雨也少了。俺不懂天象，只晓得麦子灌浆时缺了两场雨。","emotion":"忧虑"}
+expect_json=true
+expect_contains=日头
+expect_contains=麦子
+expect_not_contains=神明已死
+expect_not_contains=卫星
+expect_prompt_contains=只懂农活和天气

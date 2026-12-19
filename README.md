@@ -10,11 +10,16 @@ C++17、无第三方运行时依赖、llama.cpp 可选，默认提供 Mock 引�
   LLM 生成 → 工具拦截 → 自然收尾 → 记忆写回。
 - 分层知识库、世界书、短期窗口记忆、长期记忆库（hot/warm/cold）、LLM 摘要。
 - 长期记忆以结构化事件写入：`eventType`、`location`、`gameTime`、`importance` 与说话人/外观一起保存；hot/warm/cold 是检索视图。
+- 角色事实记忆：身份、债务、承诺、物品、任务和传闻独立存储，带来源与状态；Prompt 只注入最相关的 3–5 条。
+- 关系账本：对每个对象分别记录信任、人情债、恩怨；关系在 Prompt 拼装前更新，玩家能立刻感到态度变化。
+- NPC 对 NPC：关系按对话对象区分；日程事件和旁听事件进入 NPC 自己的记忆，旁听以“你听某人说”的不确定事实保存，并支持有限跳数的传闻传播；帮助、背叛、欠情、还情等关系事件有结构化入口。
+- 人生记忆：persona 的 `life_memory` 字段按当前话题注入，不依赖玩家互动记录。
 - 长期记忆跨层统一排序：hot/warm/cold 同时检索，IDF 降低常见词干扰；重要事件保留更久，冷记忆在近期只有弱命中时以低置信度回退。
 - 人设字段、好感度、对话意愿、自动结束对话、动作/神态描写。
 - **LLM 只输出一个 JSON 对象**，由 C++ 侧解析成对话、动作、情绪和游戏状态，再渲染给玩家。
 - 调试 REPL：`/persona`、`/memory`、`/state`、`/game`、`/json`、`/emote` 等。
-- 44 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
+- 49 个 CTest 用例，Mock 模式下全绿；另有场景级 eval CLI。
+- 角色记忆设计见 [docs/character-memory.md](docs/character-memory.md)。
 
 ## 构建
 
@@ -50,7 +55,7 @@ EDAI_LLM_MOCK=1 ./build_linux/edai
 有模型时：
 
 ```bash
-EDAI_MODEL_PATH=models/qwen1_5-1_8b-chat-q4_k_m.gguf ./build_linux/edai
+EDAI_MODEL_PATH=models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf ./build_linux/edai
 ```
 
 REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 传统自由文本”
@@ -58,7 +63,16 @@ REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 
 
 ## LLM 输出契约
 
-角色阶段要求模型只输出一个 JSON 对象，不要 Markdown、解释或 JSON 以外的文字：
+完整规范见 [docs/json-contract.md](docs/json-contract.md)，规范标识为
+`planetes.npc.v1`。权威 schema 是
+[schemas/planetes.npc.v1.schema.json](schemas/planetes.npc.v1.schema.json)；
+[schemas/npc_reply.schema.json](schemas/npc_reply.schema.json) 和
+[schemas/intent.schema.json](schemas/intent.schema.json) 只是兼容视图。
+训练数据可用 `python3 tools/validate_sft.py <file.jsonl>` 校验。
+
+角色阶段要求模型只输出一个 JSON 对象，不要 Markdown、解释或 JSON 以外的文字。
+字段顺序固定为 `action`、`dialogue`、`emotion`、`state`，因为 llama.cpp 的
+GBNF grammar 按这个顺序约束采样：
 
 ```json
 {
@@ -76,18 +90,25 @@ REPL 里输入 `/help` 查看指令。`/json on|off` 切换“纯 JSON 输出 / 
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `action` | 否 | 动作/神态，建议 5 字以内；没有就空字符串 |
-| `dialogue` | 是 | 纯对话文本，不写括号动作，不嵌套 JSON |
-| `emotion` | 否 | 当前情绪，供上层使用 |
-| `state` | 否 | 只写本轮发生变化的游戏状态 |
+| `action` | 是 | 动作/神态，可为空字符串；建议 5 字以内，不写括号 |
+| `dialogue` | 是 | 纯对话文本，不能为空，不写括号动作，不嵌套 JSON |
+| `emotion` | 否 | 当前情绪，建议使用规范里的固定词表 |
+| `state` | 否 | 只写本轮发生变化的游戏状态；没有变化就省略 |
 
-`state` 支持 `time`、`location`、`npcState`、`playerState`、`weather`、`event`，
-也接受对应中文键（`时间`、`地点`、`状态`、`玩家状态`、`天气`、`事件`）。
+训练数据里的 `state` 只使用 `gameTime`、`npcLocation`、`npcState`、
+`playerState`、`weather`、`lastEvent`，值一律是字符串。运行时为了兼容旧数据，
+也接受 `time`、`location`、`event` 和对应中文键，但这些别名不属于训练规范。
+
+工具意图是独立任务：不需要工具时只输出 `NONE`；需要时只输出
+`{"action":"search_memory","query":"..."}`、`{"action":"add_item","item":"..."}`
+或 `{"action":"start_quest","quest":"..."}`，不要混入 `dialogue` 字段。
 
 解析与渲染在 `JsonReply` / `ResponseGenerator` 中完成：
 
 - 解析成功：`dialogue` 进入短期/长期记忆，`action + dialogue` 渲染成
   `[动作] ... / [对话] ...`（或 `（动作）对话`），`state` 合并回 `GameContext`。
+- 多轮历史里的 assistant 消息在 JSON 模式下保存为规范 JSON，摘要仍使用纯 dialogue；
+  这样微调数据和推理时的上下文一致。
 - 解析失败：不丢弃模型输出，回退为自由文本清洗，保证对话不中断。
 - 支持 Markdown 的 json 代码围栏、前后解释文字、`\n`/`\"`/`\uXXXX` 转义。
 
@@ -181,6 +202,9 @@ expect_prompt_contains=打造碎星剑
 | `expect_memory_tool=true/false` | 是否触发 `search_memory` |
 | `expect_tool_query=欠 银币` | 记忆检索词 |
 | `expect_affection=60` | 本轮结束后的好感度 |
+| `expect_trust=-1` | 本轮结束后的信任值 |
+| `expect_relation_debt=1` | 本轮结束后的人情债 |
+| `expect_grudge=0` | 本轮结束后的恩怨值 |
 
 好感度场景示例：
 
@@ -199,7 +223,12 @@ expect_prompt_contains=当前好感度：60
 
 已带示例场景：`forge_promise`、`persona_boundary`、`mock_memory_recall`、
 `malformed_json`、`quest_chain`、`item_grant`、`memory_tool`、
-`affection_gift`、`low_affection`。
+`affection_gift`、`low_affection`、`memory_facts`、`life_memory`、
+`relationship`，以及第一批世界观场景：
+`lore_sun_farmer`、`lore_gods_mayor`、`lore_stranger_smith`、
+`lore_stone_mayor`、`lore_ruins_farmer`、`lore_races_smith`、
+`lore_magic_mayor`、`lore_tax_farmer`、`lore_memory_ruins_mayor`、
+`lore_quest_plow`、`lore_low_affection_farmer`、`lore_high_affection_smith`。
 
 ### 机器可读报告
 
@@ -265,12 +294,17 @@ expect_prompt_contains=当前好感度：60
 
 真实模型模式下 `mock_reply` 会被忽略，检查项仍然生效，适合看人设、记忆和语气是否稳定。
 
+微调流程、显存建议和 LoRA 合并见 `training/README.md`。
+
 ## 数据与存档
 
 - 人设静态配置：`data/personas/*.txt`，对话不会改写这些文件。
 - 人设运行时状态：`data/saves/<role>.state`，保存好感度、状态、对话意愿、情绪。
 - 长期记忆：`memory_bank_<role>.txt` / `.hot.txt` / `.warm.txt` / `.cold.txt`。
   layer 文件为 v2 格式，旧 4 字段格式仍可读取。
+- 角色事实：`memory_facts_<role>.txt`。
+- 关系账本：`relationship_<role>.txt`。
+- 日程表：`schedule_<role>.txt`。
 - 回复缓存：`cache.dat`。
 - 玩家画像：`data/user_profile.txt`。
 
@@ -281,11 +315,12 @@ expect_prompt_contains=当前好感度：60
 ```
 include/            公共头文件
 src/                实现（main.cpp 是 REPL 入口）
-tests/              43 个独立测试可执行文件
+tests/              48 个独立测试源文件（CTest 49 个用例）
 data/               人设、知识库、世界书
 platform/           Linux / Windows 控制台适配
 third_party/        可选的 llama.cpp
 legacy/             早期原型说明，不参与默认构建
+training/           QLoRA 训练、LoRA 合并、GGUF 转换说明
 ```
 
 ## 已知边界

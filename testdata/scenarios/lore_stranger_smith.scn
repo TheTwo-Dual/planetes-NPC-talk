@@ -1,0 +1,11 @@
+# 铁匠把玩家当普通失忆旅人，不主动解释降临者。
+name=失忆的旅人
+persona=smith.txt
+
+turn=我没有记忆，只带着这块石头。
+mock_reply={"action":"放下锤子","dialogue":"失忆的旅人？这年头不稀奇。石头我不认得，铁我认得。先坐下烤烤火，别挡着炉口。","emotion":"平静"}
+expect_json=true
+expect_contains=石头我不认得
+expect_not_contains=降临者
+expect_not_contains=轮回
+expect_prompt_contains=老周

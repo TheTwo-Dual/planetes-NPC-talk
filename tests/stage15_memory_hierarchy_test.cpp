@@ -134,6 +134,7 @@ int main() {
     expectTrue("fear_seed",
                weightBank.appendMemory("user", "我害怕碎星会伤人", "恐惧"));
     expectTrue("fear_weight", weightBank.hotWeight(0) >= 0.89);
+    expectTrue("happy_weight", MemoryBank::weightFromEmotion("高兴") >= 0.79);
     for (int i = 1; i <= 10; ++i) {
         std::ostringstream oss;
         oss << "平静闲聊" << i;
