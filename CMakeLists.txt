@@ -276,6 +276,12 @@ target_link_libraries(stage33_relation_event_test PRIVATE memory_bank)
 add_executable(stage34_prompt_injection_test tests/stage34_prompt_injection_test.cpp)
 target_link_libraries(stage34_prompt_injection_test PRIVATE response_generator)
 
+add_executable(stage35_file_lock_test tests/stage35_file_lock_test.cpp)
+target_include_directories(stage35_file_lock_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+
+add_executable(stage36_persistence_health_test tests/stage36_persistence_health_test.cpp)
+target_link_libraries(stage36_persistence_health_test PRIVATE memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -327,6 +333,8 @@ set(EDAI_TEST_TARGETS
     stage32_schedule_gossip_test
     stage33_relation_event_test
     stage34_prompt_injection_test
+    stage35_file_lock_test
+    stage36_persistence_health_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

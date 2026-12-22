@@ -53,9 +53,9 @@ int main() {
     expectTrue("emotion_is_happy", emotion == "愉悦");
 
     const std::vector<KnowledgeBase::Hit> hits = {
-        {"今天天气很好", "weather.txt", 15},
-        {"明天可能下雨", "weather.txt", 2},
-        {"北京秋天比较干燥", "weather.txt", 1}
+        {"今天天气很好", "weather.txt", 15, ""},
+        {"明天可能下雨", "weather.txt", 2, ""},
+        {"北京秋天比较干燥", "weather.txt", 1, ""}
     };
 
     PromptBuilder builder;

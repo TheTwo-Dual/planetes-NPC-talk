@@ -68,6 +68,8 @@ public:
         std::string jsonError;
         std::string canonicalJson;
         std::string npcEmotion;
+        bool persistenceDegraded = false;
+        std::string persistenceError;
     };
 
     struct EmoteParts {
@@ -154,7 +156,7 @@ private:
                     ILlmEngine::TokenCallback onToken) const;
     ILlmEngine* resolveIntentEngine() const;
     void emitPipelineStep(int stage) const;
-    void emitMemoryWriteback(const GenerateResult& result,
+    void emitMemoryWriteback(GenerateResult& result,
                              const std::string& emotion,
                              const std::string& userInput) const;
 

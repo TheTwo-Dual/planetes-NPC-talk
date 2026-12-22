@@ -37,6 +37,7 @@ public:
                                 int tokenBudget = 120) const;
     std::vector<Relation> all() const;
     std::size_t size() const;
+    bool lastWriteFailed() const;
     const std::string& filePath() const;
 
 private:
@@ -44,6 +45,7 @@ private:
     std::string directory_;
     std::string filePath_;
     std::vector<Relation> relations_;
+    bool lastWriteFailed_ = false;
 
     void rebuildFilePath();
     static std::string sanitizeField(const std::string& text);

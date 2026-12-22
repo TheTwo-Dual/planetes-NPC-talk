@@ -45,6 +45,7 @@ public:
 
     std::size_t size() const;
     bool containsKey(const std::string& key) const;
+    bool lastWriteFailed() const;
     void clear();
     const std::string& role() const;
     const std::string& filePath() const;
@@ -66,6 +67,7 @@ private:
     std::string directory_;
     std::string filePath_;
     std::vector<Fact> facts_;
+    bool lastWriteFailed_ = false;
 
     void rebuildFilePath();
     static std::string sanitizeField(const std::string& text);

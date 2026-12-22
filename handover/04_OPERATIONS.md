@@ -72,8 +72,7 @@ cmake -B build_warn -DEDAI_ENABLE_LLAMA=OFF \
 cmake --build build_warn -j4
 ```
 
-本次硬化修改的源文件在该配置下没有新增警告；构建日志中仍有少量既有测试
-初始化警告和 `LlamaCppEngine` 未使用变量警告。
+本次硬化后，`build_warn` 全量构建 0 warnings。
 
 ### 2.5 Sanitizer 构建
 
@@ -174,7 +173,7 @@ ctest --test-dir build_linux --output-on-failure
 当前交接基线：
 
 ```text
-50 / 50 passed
+52 / 52 passed
 ```
 
 ### 4.2 单测
@@ -230,7 +229,7 @@ ctest --test-dir build_san --output-on-failure
 当前交接基线：
 
 ```text
-50 / 50 passed
+52 / 52 passed
 ```
 
 ## 5. 数据与文件位置
@@ -347,9 +346,12 @@ schedule_<role>.txt
 data/user_profile.txt
 ```
 
+`data/saves/<role>.lock` 只是运行时排他锁，不需要备份；确认没有 `edai`
+进程运行后可以删除。
+
 迁移前：
 
-1. 停止写入（单进程）。
+1. 停止写入（确认没有其他 `edai` 进程持有角色锁）。
 2. 复制上述文件。
 3. 用同一版本代码加载一次，确认没有格式错误。
 4. 再升级代码。

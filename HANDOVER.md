@@ -83,8 +83,8 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 | 项目 | 结果 |
 | --- | --- |
-| CTest（50 个用例，等价执行） | **50 / 50 passed** |
-| ASan + UBSan（50 个用例） | **50 / 50 passed** |
+| CTest（52 个用例，等价执行） | **52 / 52 passed** |
+| ASan + UBSan（52 个用例） | **52 / 52 passed** |
 | 场景 eval（24 个 `.scn`） | **24 / 24 scenarios, 144 / 144 checks passed** |
 | SFT 校验 | **38 rows, bad 0** |
 | 默认构建源码编译警告 | 0 个（`hasItem` 警告已清理） |
@@ -96,10 +96,11 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
    工具参数、`state`、外部知识块在进入 Prompt 前统一中和；缓存命中也会重检。
    回归测试见 `tests/stage34_prompt_injection_test.cpp`。详见 R-01。
 
-2. **记忆文件已改为原子写，但还没有跨进程锁**
+2. **记忆文件已原子写，CLI 已加单写者锁**
    临时文件 + `fsync` + `rename` 已覆盖 `MemoryBank`、`MemoryFacts`、
    `RelationshipBook`、`Persona`、`UserProfile`、`Lorebook` 和缓存。
-   多进程同时写同一角色仍可能互相覆盖。详见 R-02。
+   `edai` 启动时对 `data/saves/<role>.lock` 加非阻塞排他锁，第二个进程
+   会直接退出。直接链接库的调用方仍需自己持锁。详见 R-02。
 
 3. **缓存加载已有上限，但真实模型质量仍未验收**
    `count/keyLen/valueLen` 都有上限，损坏文件会被拒绝。详见 R-03。

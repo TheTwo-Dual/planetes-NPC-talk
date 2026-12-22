@@ -161,8 +161,6 @@ int main() {
                !layerHas(weightBank, MemoryBank::Layer::Hot, "碎星会伤人"));
 
     MemoryBank* bankPtr = &bank;
-    std::string personaPath;
-    bool personaLoaded = false;
     DebugContext ctx;
     ctx.memoryBank = bankPtr;
     ctx.personaDir = "testdata/personas";

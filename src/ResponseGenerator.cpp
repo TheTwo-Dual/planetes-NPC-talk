@@ -708,7 +708,7 @@ void ResponseGenerator::emitPipelineStep(int stage) const {
     (*pipelineStream_) << "[调用顺序] " << pipelineStepLabel(stage) << "\n";
 }
 
-void ResponseGenerator::emitMemoryWriteback(const GenerateResult& result,
+void ResponseGenerator::emitMemoryWriteback(GenerateResult& result,
                                             const std::string& emotion,
                                             const std::string& userInput) const {
     if (!autoMemoryWriteback_ || memoryBank_ == nullptr) {
@@ -743,6 +743,10 @@ void ResponseGenerator::emitMemoryWriteback(const GenerateResult& result,
         const std::string target = promptBuilder_.dialoguePartner().id;
         memoryBank_->observeReply(target.empty() ? std::string("player") : target,
                                   stored);
+    }
+    if (!memoryBank_->persistenceHealthy()) {
+        result.persistenceDegraded = true;
+        result.persistenceError = "记忆写回失败，本次对话可能未完整保存";
     }
 }
 

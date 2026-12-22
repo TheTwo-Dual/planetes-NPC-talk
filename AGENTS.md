@@ -102,6 +102,16 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   line before writing, so model dialogue containing `\n` cannot corrupt the
   line-based store. `sanitizeSpeakerId` keeps non-ASCII IDs (for example `村长`)
   while `sanitizeRole` remains the ASCII-only filename role.
+- `main.cpp` takes a non-blocking `edai::FileLock` on
+  `data/saves/<role>.lock` before loading runtime state, so a second `edai`
+  process for the same role exits instead of racing writes. Library callers
+  that bypass the CLI must provide their own single-writer guarantee.
+- `MemoryFacts::lastWriteFailed()` / `RelationshipBook::lastWriteFailed()` record
+  whether the latest `flush()` failed. `MemoryBank::persistenceHealthy()`
+  combines those flags with its own state; `ResponseGenerator::emitMemoryWriteback`
+  turns a failure into `GenerateResult::persistenceDegraded` +
+  `persistenceError`, which `main` prints. Do not silently ignore these flags
+  when adding new write paths.
 - `MemoryFacts` is the structured fact layer (`memory_facts_<role>.txt`), separate from
   hot/warm/cold events. Facts are keyed by `subject|predicate|object`, carry
   `source` (`witnessed`/`heard`/`rumor`/`inferred`), `status`

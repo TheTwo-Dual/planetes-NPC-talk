@@ -171,6 +171,7 @@ public:
     const std::string& currentAppearance() const;
     std::size_t size() const;
     std::uint64_t revision() const;
+    bool persistenceHealthy() const;
     std::size_t hotSize() const;
     std::size_t warmSize() const;
     std::size_t coldSize() const;
@@ -239,6 +240,7 @@ private:
     int currentTurn_;
     std::map<std::string, int> lastObservedTurns_;
     std::uint64_t revision_;
+    bool persistenceHealthy_;
     bool enableLlmSummary_;
     std::function<std::string(const std::string&)> warmSummarizer_;
     std::function<std::string(const std::string&)> coldSummarizer_;

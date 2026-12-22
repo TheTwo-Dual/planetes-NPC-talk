@@ -70,6 +70,7 @@ MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
       currentSpeaker_("player"),
       currentTurn_(0),
       revision_(0),
+      persistenceHealthy_(true),
       enableLlmSummary_(false) {
     if (role_.empty()) {
         throw std::invalid_argument("MemoryBank role must not be empty");
@@ -84,6 +85,7 @@ MemoryBank::~MemoryBank() {
 
 bool MemoryBank::load() {
     closeAppendStream();
+    persistenceHealthy_ = true;
     records_.clear();
     invertedIndex_.clear();
     hot_.clear();
@@ -157,6 +159,7 @@ bool MemoryBank::flush() {
     if (!flushSchedule()) {
         ok = false;
     }
+    persistenceHealthy_ = ok;
     return ok;
 }
 
@@ -259,6 +262,8 @@ bool MemoryBank::addFact(const MemoryFacts::Fact& fact) {
     const bool ok = facts_.addOrUpdate(fact);
     if (ok) {
         ++revision_;
+    } else if (facts_.lastWriteFailed()) {
+        persistenceHealthy_ = false;
     }
     return ok;
 }
@@ -268,6 +273,8 @@ bool MemoryBank::markFactStatus(const std::string& subject, const std::string& p
     const bool ok = facts_.markStatus(subject, predicate, object, status);
     if (ok) {
         ++revision_;
+    } else if (facts_.lastWriteFailed()) {
+        persistenceHealthy_ = false;
     }
     return ok;
 }
@@ -292,11 +299,19 @@ bool MemoryBank::recordTurnFacts(const std::string& userInput,
     if (MemoryFacts::extractFromTurn(userInput, assistantReply, gameTime, location,
                                      turn, &extracted)) {
         for (std::size_t i = 0; i < extracted.size(); ++i) {
-            changed = facts_.addOrUpdate(extracted[i]) || changed;
+            const bool written = facts_.addOrUpdate(extracted[i]);
+            changed = written || changed;
+            if (!written && facts_.lastWriteFailed()) {
+                persistenceHealthy_ = false;
+            }
         }
     }
     if (turn % 10 == 0) {
-        changed = writeImpression(turn) || changed;
+        const bool impression = writeImpression(turn);
+        changed = impression || changed;
+        if (!impression && facts_.lastWriteFailed()) {
+            persistenceHealthy_ = false;
+        }
     }
     if (changed) {
         ++revision_;
@@ -329,6 +344,8 @@ bool MemoryBank::observeTurn(const std::string& target, const std::string& userI
     if (changed) {
         lastObservedTurns_[key] = turn;
         ++revision_;
+    } else if (relationships_.lastWriteFailed()) {
+        persistenceHealthy_ = false;
     }
     return changed;
 }
@@ -344,6 +361,8 @@ bool MemoryBank::observeReply(const std::string& target,
         relationships_.applyTurnFor(key, std::string(), assistantReply, turn);
     if (changed) {
         ++revision_;
+    } else if (relationships_.lastWriteFailed()) {
+        persistenceHealthy_ = false;
     }
     return changed;
 }
@@ -1097,6 +1116,11 @@ std::uint64_t MemoryBank::revision() const {
     return revision_;
 }
 
+bool MemoryBank::persistenceHealthy() const {
+    return persistenceHealthy_ && !facts_.lastWriteFailed() &&
+           !relationships_.lastWriteFailed();
+}
+
 std::size_t MemoryBank::hotSize() const {
     return hot_.size();
 }
@@ -1440,13 +1464,15 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
     if (!rewriteFile()) {
         records_ = beforeRecords;
         rebuildIndex();
+        persistenceHealthy_ = false;
         return false;
     }
     addToHot(storedText, weight, appearanceID, speakerId, eventType, location,
              gameTime, importance);
     compressLayers();
     ++revision_;
-    return rewriteLayerFiles();
+    persistenceHealthy_ = rewriteLayerFiles();
+    return persistenceHealthy_;
 }
 
 void MemoryBank::addToHot(const std::string& text, double weight,

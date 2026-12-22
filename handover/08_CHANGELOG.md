@@ -1,5 +1,18 @@
 # 变更记录（归档）
 
+## hardening/p0-p1 — 2026-12-17
+
+基于 `v0.2.0-handover`（`b741eb5`）的硬化分支。
+
+- Prompt 注入边界：工具参数、`state`、知识/关系/事实块统一中和。
+- 安全顺序：缓存命中先重检；被拦截输入不再写入长期记忆。
+- 持久化：`AtomicFile` 临时文件 + `fsync` + `rename`。
+- 并发：CLI 对 `data/saves/<role>.lock` 加非阻塞排他锁。
+- 可观测性：`GenerateResult::persistenceDegraded` 上报记忆写回失败。
+- 上限：缓存加载、cold 层、事实层增加硬上限。
+- 测试：新增 `stage34_prompt_injection_test`、`stage35_file_lock_test`、
+  `stage36_persistence_health_test`；CTest 52/52，ASan/UBSan 52/52。
+
 ## v0.2.0 — 2026-12-17
 
 交接基线：`ad21a21`（Merge PR #1: Release v0.2.0）  

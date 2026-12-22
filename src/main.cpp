@@ -2,6 +2,7 @@
 #include "DialogueMemory.h"
 #include "Entity.h"
 #include "FeatureFlags.h"
+#include "FileLock.h"
 #include "GameContext.h"
 #include "InputValidator.h"
 #include "IntelligentCache.h"
@@ -80,9 +81,15 @@ int main() {
     const std::string personaRole =
         personaLoaded ? MemoryBank::roleFromPersona(persona.name(), personaPath)
                       : std::string("mayor");
+    std::filesystem::create_directories("data/saves");
+    edai::FileLock processLock("data/saves/" + personaRole + ".lock");
+    if (!processLock.acquired()) {
+        std::cerr << "[持久化] 角色 " << personaRole
+                  << " 正在被另一个进程使用，拒绝并发写入。\n";
+        return 1;
+    }
     const std::string personaStatePath = "data/saves/" + personaRole + ".state";
     if (personaLoaded) {
-        std::filesystem::create_directories("data/saves");
         persona.loadState(personaStatePath);
         promptBuilder.setPersona(&persona);
     }
@@ -308,6 +315,9 @@ int main() {
         const ResponseGenerator::GenerateResult reply =
             generator.generateWithContext(
                 checked.sanitizedInput, hits, &profile, &memory, emotion, onToken);
+        if (reply.persistenceDegraded) {
+            std::cerr << "[持久化] " << reply.persistenceError << "\n";
+        }
         // 直连流式只在非 JSON、非 emote 模式开启；JSON 模式先解析再按
         // displayText 输出，缓存/拒绝/安全拦截不流式。
         const bool streamed =

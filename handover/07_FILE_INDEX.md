@@ -48,6 +48,8 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | `include/ScenarioEval.h` | 场景加载/执行/断言 |
 | `include/DebugCommands.h` | REPL 调试命令 |
 | `include/FeatureFlags.h` | 环境开关 |
+| `include/FileLock.h` | CLI 单写者文件锁 |
+| `include/AtomicFile.h` | 临时文件 + fsync + rename 原子写 |
 | `include/GameContext.h` | 游戏状态快照 |
 | `include/ILlmEngine.h` | 引擎抽象 |
 | `include/MockLlmEngine.h` | Mock 引擎 |
@@ -97,7 +99,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-49 个测试源文件，50 个 CTest 用例（`scenario_eval_test` 是第 50 个）。
+51 个测试源文件，52 个 CTest 用例（`scenario_eval_test` 是第 52 个）。
 
 主要覆盖：
 
@@ -130,6 +132,9 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 - `stage31_*`：NPC 对 NPC/日程/旁听/持久化。
 - `stage32_*`：日程触发/传闻多跳/来源。
 - `stage33_*`：显式关系事件。
+- `stage34_*`：Prompt 注入边界/缓存重检。
+- `stage35_*`：跨进程文件锁。
+- `stage36_*`：持久化写失败/降级上报。
 - `17_2_*`、`17_5_*`、`17_6_*`、`24_*`：工具/路由/后处理/状态解析/性能阶段测试。
 
 ## 5. 场景

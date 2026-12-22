@@ -10,16 +10,16 @@
 
 当前代码的“主链路”是通的：
 
-- 50 个 CTest 用例全部通过。
-- 50 个用例在 ASan + UBSan 下全部通过。
+- 52 个 CTest 用例全部通过。
+- 52 个用例在 ASan + UBSan 下全部通过。
 - 24 个场景、144 个检查全部通过。
 - SFT 38 行全部通过规范校验。
 
 交接后的硬化已经修复 R-01、R-03、R-04、R-05、R-06、R-07、R-08、R-09，
-并部分修复 R-02 / R-10。剩余主要风险是：
+并基本处理 R-02 / R-10。剩余主要风险是：
 
-1. 记忆持久化仍没有跨进程锁；原子写只解决“半截文件”，不解决“两个写者互相覆盖”（R-02）。
-2. 部分调试/辅助路径的写入失败仍只打印日志，没有结构化错误码（R-10）。
+1. 记忆持久化已有原子写和 CLI 单写者锁；直接调用库的宿主仍需自己加锁（R-02）。
+2. 记忆写回失败现在通过 `GenerateResult::persistenceDegraded` 上报，但调试/辅助路径仍以日志为主（R-10）。
 3. 真实模型、CI、并发和长跑仍未验收（R-11 至 R-14）。
 
 这是一份 **Alpha 交接**，不是生产验收。
@@ -50,13 +50,13 @@ CMakeLists.txt: add_library(legacy_extract OBJECT EXCLUDE_FROM_ALL ...)
 中生成的命令逐条执行，结果等价：
 
 ```text
-50 / 50 passed
+52 / 52 passed
 ```
 
-另外用 `build_san` 的 ASan + UBSan 构建执行同样的 50 个用例：
+另外用 `build_san` 的 ASan + UBSan 构建执行同样的 52 个用例：
 
 ```text
-50 / 50 passed
+52 / 52 passed
 ```
 
 ### 2.3 场景与 SFT
@@ -82,7 +82,7 @@ validated 38 rows, bad 0
 | 编号 | 级别 | 问题 | 位置 | 状态 |
 | --- | --- | --- | --- | --- |
 | R-01 | Medium-High | 模型生成的工具参数/状态值进入 Prompt 前未统一中和 | `ResponseGenerator` / `PromptBuilder` / `JsonReply` | Fixed |
-| R-02 | Medium | 记忆文件整文件重写，非原子、无锁、失败可能被忽略 | `MemoryBank` / `MemoryFacts` / `RelationshipBook` | Partial（原子写已加，跨进程锁未加） |
+| R-02 | Medium | 记忆文件整文件重写，非原子、无锁、失败可能被忽略 | `MemoryBank` / `MemoryFacts` / `RelationshipBook` | Fixed for CLI（原子写 + 单写者锁；库调用方需自行加锁） |
 | R-03 | Medium | 缓存文件加载对 `count/keyLen/valueLen` 无上限 | `IntelligentCache::loadFromFile` | Fixed |
 | R-04 | Medium | `MemoryFacts` / `RelationshipBook` 直接构造时 role 未做路径组件清洗 | `MemoryFacts.cpp:111` / `RelationshipBook.cpp:41` | Fixed |
 | R-05 | Medium | `Persona::save` 会把运行时 affection/state 写回 persona 配置 | `Persona.cpp:170-178` | Fixed |
@@ -90,7 +90,7 @@ validated 38 rows, bad 0
 | R-07 | Low-Medium | 缓存检查早于越狱检测 | `ResponseGenerator.cpp:160-192` | Fixed |
 | R-08 | Low | `hasItem` 设置后未使用，事实抽取可能重复生成 promise | `MemoryFacts.cpp:571-587` | Fixed |
 | R-09 | Low-Medium | cold 层和事实层没有硬上限，长跑会持续增长 | `MemoryBank` / `MemoryFacts` | Fixed（cold=100，facts=256） |
-| R-10 | Low | 多处文件写入返回值被忽略，持久化失败可能静默 | `MemoryBank::persistNewRecord` 等 | Partial（关键路径已检查/原子写） |
+| R-10 | Low | 多处文件写入返回值被忽略，持久化失败可能静默 | `MemoryBank::persistNewRecord` 等 | Partial（关键路径已检查；记忆写回失败通过 `persistenceDegraded` 上报） |
 | R-11 | Low | `legacy_extract` 源文件不可编译，容易误用 | `src/EnhancedDialogueAI.cpp` | Open |
 | R-12 | Low | 真实模型、CI、打包、并发均未验收 | 工程面 | Open |
 | R-13 | Low | CJK token 估算偏保守，可能浪费上下文 | `MemoryBank::estimateTokens` / `Tokenizer` | Open |
@@ -156,28 +156,25 @@ validated 38 rows, bad 0
 - `MemoryFacts::flush`：`src/MemoryFacts.cpp:175-198`
 - `RelationshipBook::flush`：`src/RelationshipBook.cpp:92-107`
 
-现状：
+现状（已硬化）：
 
-- 全部使用 `std::ofstream(..., std::ios::trunc)` 直接覆盖。
-- 没有临时文件 + `rename`。
-- 没有 `fsync`。
-- 没有文件锁。
-- 没有写前备份。
-- `persistNewRecord` 调用 `rewriteLayerFiles()` 但不检查返回值。
-- `emitMemoryWriteback` 调用 `appendEvent/recordTurnFacts` 也不检查返回值。
+- 关键持久化路径已统一走 `edai::atomicWriteFile`：临时文件 + `fsync` + `rename`。
+- `edai` 启动时对 `data/saves/<role>.lock` 加非阻塞排他锁；第二个进程会退出。
+- `MemoryBank::persistenceHealthy()` 汇总记忆/事实/关系的写入状态，
+  `GenerateResult::persistenceDegraded` 会把失败上报给宿主。
+- 仍未实现写前备份和崩溃后的自动恢复。
+- 直接链接库的调用方仍需自己保证同一角色只有一个写者。
 
 **影响**
 
-- 进程在 truncate 之后、写完之前崩溃，会留下空文件或半截文件。
-- 两个进程同时写同一角色，会互相覆盖。
-- 磁盘满/权限变化时，调用方可能以为写成功。
+- 原子写已避免“空文件/半截文件”，但没有写前备份，覆盖后无法回滚。
+- CLI 已阻止两个进程同时写同一角色；绕过 CLI 的库调用仍可能互相覆盖。
+- 磁盘满/权限变化时，关键记忆写回会通过 `persistenceDegraded` 暴露。
 
-**建议**
+**后续建议**
 
-- 先写 `*.tmp`，`fsync` 后 `rename` 到目标文件。
-- 单角色单写者队列；或加文件锁（`flock`/`LockFileEx`）。
-- 启动时做一次格式校验；失败时保留 `.bad` 并回退到备份。
-- 把 `flush`/`appendEvent` 的返回值向上传递到调用方。
+- 增加写前备份或 journal，支持崩溃后的回滚/恢复。
+- 如果未来提供 HTTP/IPC 接口，改为单写者队列或数据库。
 
 ### R-03：缓存文件加载没有长度上限
 
@@ -363,22 +360,23 @@ hasItem = true;
 
 **级别：Low**
 
-示例：
+现状（已部分硬化）：
 
-- `MemoryBank::persistNewRecord` 调用 `rewriteLayerFiles()`，不检查结果。
-- `MemoryBank::emitMemoryWriteback` 调用 `appendEvent/recordTurnFacts`，
-  不检查结果。
-- `Persona::saveState` 的返回值在 `main` 里也没有处理。
+- `MemoryBank::persistNewRecord` 会检查 `rewriteFile/rewriteLayerFiles`。
+- `MemoryBank::persistenceHealthy()` 汇总记忆/事实/关系的写入状态。
+- `ResponseGenerator::emitMemoryWriteback` 失败时设置
+  `GenerateResult::persistenceDegraded`，`main` 会打印告警。
+- 调试命令、部分辅助写路径仍以日志为主，没有统一错误码。
 
 **影响**
 
-- 磁盘满/权限错误时，界面仍然显示对话成功，但记忆没有落盘。
-- 对单机原型可接受；对交接版本应在日志里至少告警。
+- 关键对话记忆写回失败不再静默，宿主可以显示“未完整保存”。
+- 辅助数据写入失败仍可能只在日志中可见。
 
-**建议**
+**后续建议**
 
-- 统一返回 `bool` 并在调用方记录 warning。
-- 关键写回失败时，向游戏宿主暴露 `persistenceDegraded` 状态。
+- 把剩余写路径统一为 `bool`/错误码，并补结构化日志。
+- 如果宿主需要重试，给 `GenerateResult` 增加可机器读取的错误类别。
 
 ### R-11：legacy 源文件不可编译
 
@@ -440,15 +438,16 @@ GCC 14 下直接编译会出现：
 ## 5. 建议的修复顺序
 
 1. [x] **R-01**：统一 Prompt 安全边界 + 回归测试。
-2. [ ] **R-02**：原子写已完成；仍需单写者/跨进程锁和结构化错误上报。
+2. [x] **R-02**：原子写 + CLI 单写者锁；剩余写前备份/恢复。
 3. [x] **R-03**：缓存加载上限。
 4. [x] **R-06 / R-07**：安全顺序与记忆污染。
 5. [x] **R-04 / R-05**：API 路径和配置/状态分离。
-6. [x] **R-08 / R-09**；[ ] **R-10**：清理、上限、可观测性（R-10 仅关键路径）。
+6. [x] **R-08 / R-09**；[~] **R-10**：关键路径已上报 `persistenceDegraded`，辅助路径待统一。
 7. [ ] **R-11 / R-12 / R-13 / R-14**：归档整理、CI、真实模型验收。
 
 回归测试：`tests/stage34_prompt_injection_test.cpp` 覆盖 Prompt 边界、工具参数、
-state、缓存重检和 `wouldBlockInput`；`stage6_cache_test` 覆盖损坏缓存上限；
+state、缓存重检和 `wouldBlockInput`；`stage35_file_lock_test.cpp` 覆盖单写者锁；
+`stage36_persistence_health_test.cpp` 覆盖写失败降级；`stage6_cache_test` 覆盖损坏缓存上限；
 `stage10/29/30` 覆盖运行时状态分离和路径组件清洗。
 
 ## 6. 审查声明

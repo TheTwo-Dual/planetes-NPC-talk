@@ -56,6 +56,7 @@ void RelationshipBook::rebuildFilePath() {
 
 bool RelationshipBook::load() {
     relations_.clear();
+    lastWriteFailed_ = false;
     std::ifstream in(filePath_.c_str());
     if (!in.is_open()) {
         return false;
@@ -112,7 +113,8 @@ bool RelationshipBook::flush() {
             << relation.lastTurn << "|"
             << sanitizeField(relation.note) << "\n";
     }
-    return edai::atomicWriteFile(filePath_, out.str());
+    lastWriteFailed_ = !edai::atomicWriteFile(filePath_, out.str());
+    return !lastWriteFailed_;
 }
 
 bool RelationshipBook::switchRole(const std::string& role,
@@ -143,6 +145,7 @@ RelationshipBook::Relation RelationshipBook::get(const std::string& target) cons
 bool RelationshipBook::adjust(const std::string& target, int trustDelta,
                               int debtDelta, int grudgeDelta,
                               const std::string& note, int turn) {
+    lastWriteFailed_ = false;
     const std::string cleaned = trim(target);
     if (cleaned.empty() || (trustDelta == 0 && debtDelta == 0 && grudgeDelta == 0)) {
         return false;
@@ -273,6 +276,10 @@ std::vector<RelationshipBook::Relation> RelationshipBook::all() const {
 
 std::size_t RelationshipBook::size() const {
     return relations_.size();
+}
+
+bool RelationshipBook::lastWriteFailed() const {
+    return lastWriteFailed_;
 }
 
 const std::string& RelationshipBook::filePath() const {

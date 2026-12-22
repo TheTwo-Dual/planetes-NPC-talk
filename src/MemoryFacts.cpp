@@ -126,6 +126,7 @@ void MemoryFacts::rebuildFilePath() {
 
 bool MemoryFacts::load() {
     facts_.clear();
+    lastWriteFailed_ = false;
     std::ifstream in(filePath_.c_str());
     if (!in.is_open()) {
         return false;
@@ -203,7 +204,8 @@ bool MemoryFacts::flush() {
             << sanitizeField(fact.heardFrom) << "|"
             << fact.hops << "\n";
     }
-    return edai::atomicWriteFile(filePath_, out.str());
+    lastWriteFailed_ = !edai::atomicWriteFile(filePath_, out.str());
+    return !lastWriteFailed_;
 }
 
 bool MemoryFacts::switchRole(const std::string& role, const std::string& directory) {
@@ -214,6 +216,7 @@ bool MemoryFacts::switchRole(const std::string& role, const std::string& directo
 }
 
 bool MemoryFacts::addOrUpdate(const Fact& input) {
+    lastWriteFailed_ = false;
     Fact fact = input;
     fact.subject = sanitizeField(trim(fact.subject));
     fact.predicate = sanitizeField(trim(fact.predicate));
@@ -301,6 +304,7 @@ bool MemoryFacts::addOrUpdate(const Fact& input) {
 
 bool MemoryFacts::markStatus(const std::string& subject, const std::string& predicate,
                              const std::string& object, const std::string& status) {
+    lastWriteFailed_ = false;
     const std::string key = trim(subject) + "|" + trim(predicate) + "|" + trim(object);
     for (std::size_t i = 0; i < facts_.size(); ++i) {
         if (keyOf(facts_[i]) == key) {
@@ -451,6 +455,10 @@ bool MemoryFacts::containsKey(const std::string& key) const {
         }
     }
     return false;
+}
+
+bool MemoryFacts::lastWriteFailed() const {
+    return lastWriteFailed_;
 }
 
 void MemoryFacts::clear() {
