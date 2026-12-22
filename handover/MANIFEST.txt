@@ -1,0 +1,32 @@
+Planetes NPC Dialogue Backend — Handover Manifest
+=================================================
+
+Generated: 2026-12-17
+Baseline branch: main
+Baseline commit: ad21a219c7a4ff10961c1e0b3a48e437390f9e35
+Version: 0.2.0
+PR: https://github.com/TheTwo-Dual/planetes-NPC-talk/pull/1
+Original release: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.2.0
+
+Verification:
+- CTest equivalent: 49/49 passed
+- ASan+UBSan: 49/49 passed
+- scenario_eval: 24/24 scenarios, 144/144 checks
+- validate_sft.py: 38 rows, bad 0
+- default-build warnings: 1 (MemoryFacts.cpp unused hasItem)
+- real GGUF inference: not accepted in this environment
+
+Files:
+ea919984a8507903bb4325ed4d786ee43552fc5aed73edad2f3dbe8535a98b59  HANDOVER.md
+f2f7e12e909b4ebe2110b79ecc52bdd27d06e5cc791a687546f14066ebb6b5df  handover/01_PROJECT_STATUS.txt
+83cdf99d352b721892106139e9f31dae2da93901a5c95e5baeb4e27337898c00  handover/02_ARCHITECTURE.md
+677d7ed5bcd3a5d76cbaec945266c0ceeaa8910d7beaec31ca46a015320c8f9f  handover/03_CODE_REVIEW.md
+2169a3f0268943486bdd9fcfc006bed8a1e0f7e6f5cb3a542589ee0bd2501b8d  handover/04_OPERATIONS.md
+60e3d50d583b531cc958f5f1f3f06bd4d9553d9420a9d55545a28acec422c6cb  handover/05_DATA_AND_MEMORY.md
+679998062c78ce281a84886dede1ff81fe3bb471f8e0230e50d7044c6db0bdca  handover/06_ROADMAP.md
+3404fd124d2d104066e9ce444dcdef14354385a1b1088e897ae823dd33ae79a3  handover/07_FILE_INDEX.md
+055b3b9ce7bcd2dd22f39349b72f8be49ad47ace169fba7eedb8acdd7a0100f4  handover/08_CHANGELOG.md
+9d766c2b779faf9691927c5d53bb5ebd2734770461e7042ab30bcf22e69cdecb  handover/09_HANDOVER_CHECKLIST.md
+
+Open review findings: R-01 through R-14; see 03_CODE_REVIEW.md.
+Handover archive: planetes-npc-talk-v0.2.0-handover.zip (attached to handover release).
