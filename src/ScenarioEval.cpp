@@ -595,6 +595,7 @@ ScenarioResult ScenarioEval::run(const Scenario& scenario, ILlmEngine* engine,
         turnResult.turn = turnNo;
         turnResult.user = turn.user;
         turnResult.prompt = reply.prompt;
+        turnResult.contextTrace = generator.lastContextTrace();
         turnResult.raw = reply.rawModelText;
         turnResult.visible = visible;
         turnResult.jsonParsed = reply.jsonParsed;

@@ -134,6 +134,15 @@ bool MemoryFacts::load() {
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
+        if (edai::schema::isHeader(line)) {
+            const edai::schema::Header parsed = edai::schema::parseHeader(line);
+            if (!edai::schema::accepts(parsed, edai::schema::kMemoryFactsName,
+                                       kSchemaVersion)) {
+                facts_.clear();
+                return false;
+            }
+            continue;
+        }
         if (line.empty() || line[0] == '#') {
             continue;
         }
@@ -187,6 +196,8 @@ bool MemoryFacts::load() {
 
 bool MemoryFacts::flush() {
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kMemoryFactsName, kSchemaVersion)
+        << "\n";
     for (std::size_t i = 0; i < facts_.size(); ++i) {
         const Fact& fact = facts_[i];
         out << sanitizeField(fact.subject) << "|"

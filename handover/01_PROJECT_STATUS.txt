@@ -171,7 +171,8 @@ JSON 输出、短期/长期记忆、事实记忆、关系账本、工具意图�
    - memory_facts_<role>.txt：事实层。
    - relationship_<role>.txt：关系账本。
    - schedule_<role>.txt：日程。
-   - 都是可人工检查的行式文本，不是数据库；方便调试和迁移。
+   - 新写入的文件第一行是 `#schema=<name>.v<n>`；加载器仍接受无头旧文件。
+- 都是可人工检查的行式文本，不是数据库；方便调试和迁移。
    - CLI 用 data/saves/<role>.lock 保证同一角色单写者；库调用方需自行加锁。
 
 
@@ -271,20 +272,20 @@ GGUF 转换流程；当前沙箱没有 GPU，未做真实训练验收。
 六、测试与验证
 --------------
 
-仓库规模（framework/p0-context-trace）：
+仓库规模（framework/p1-context-assembler）：
 
-- C++ 源文件：29 个 .cpp
-- 头文件：34 个 .h
-- include + src 约 17,295 行
-- 测试源文件：52 个 .cpp
-- CTest 用例：53 个
+- C++ 源文件：30 个 .cpp
+- 头文件：36 个 .h
+- include + src 约 17,640 行
+- 测试源文件：55 个 .cpp
+- CTest 用例：56 个
 - 场景脚本：24 个 .scn
 - 场景目录还包含 3 个场景专用 persona 文件
 
 最近一次验证结果：
 
     ctest --test-dir build_p0 --output-on-failure
-    53/53 passed
+    56/56 passed
 
     ./build_linux/scenario_eval --mock \
       --scenario-dir testdata/scenarios
@@ -303,6 +304,11 @@ GGUF 转换流程；当前沙箱没有 GPU，未做真实训练验收。
 - NPC 对 NPC 目标、日程、旁听、传闻多跳和来源保留。
 - 场景级：人设边界、记忆召回、坏 JSON、任务链、物品、工具检索、
   好感度、事实断言、关系断言、人生记忆、世界观边界。
+- Prompt 回归：6 份 golden prompt 逐字节比较。
+- Schema 迁移：persona/state、memory bank/layer、facts、relationship、
+  schedule 的旧文件加载、新头写入、重载和未来版本拒绝。
+- ContextAssembler：typed block 渲染、ChatML 包络、JSON reminder/few-shot、
+  trace 文本/JSON、`/context` 调试命令。
 
 没有覆盖或没有验收的：
 
@@ -331,7 +337,8 @@ GGUF 转换流程；当前沙箱没有 GPU，未做真实训练验收。
 关键模块：
 
     InputValidator          输入长度、控制字符、ChatML 中和、越狱检测
-    PromptBuilder           ChatML Prompt、预算裁剪、记忆/事实/关系注入
+    PromptBuilder           Prompt 分区、预算裁剪、记忆/事实/关系注入
+    ContextAssembler        typed block -> ChatML 包络、JSON reminder、few-shot
     ResponseGenerator       10 步管线、工具、JSON 后处理、记忆写回
     JsonReply               JSON 解析/渲染/规范化输出
     DialogueMemory          短期窗口与摘要

@@ -102,6 +102,17 @@ bool MemoryBank::load() {
         std::string line;
         while (std::getline(in, line)) {
             const std::string cleaned = trim(line);
+            if (edai::schema::isHeader(cleaned)) {
+                const edai::schema::Header parsed =
+                    edai::schema::parseHeader(cleaned);
+                if (!edai::schema::accepts(parsed, edai::schema::kMemoryBankName,
+                                           kSchemaVersion)) {
+                    records_.clear();
+                    persistenceHealthy_ = false;
+                    return false;
+                }
+                continue;
+            }
             if (cleaned.empty()) {
                 continue;
             }
@@ -146,6 +157,9 @@ bool MemoryBank::flush() {
         if (!appendOut_) {
             ok = false;
         }
+    }
+    if (!rewriteFile()) {
+        ok = false;
     }
     if (!rewriteLayerFiles()) {
         ok = false;
@@ -526,6 +540,15 @@ bool MemoryBank::loadSchedule() {
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
+        if (edai::schema::isHeader(line)) {
+            const edai::schema::Header parsed = edai::schema::parseHeader(line);
+            if (!edai::schema::accepts(parsed, edai::schema::kScheduleName,
+                                       edai::schema::kSchedule)) {
+                schedule_.clear();
+                return false;
+            }
+            continue;
+        }
         if (line.empty() || line[0] == '#') {
             continue;
         }
@@ -563,6 +586,9 @@ bool MemoryBank::loadSchedule() {
 
 bool MemoryBank::flushSchedule() const {
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kScheduleName,
+                                edai::schema::kSchedule)
+        << "\n";
     for (std::size_t i = 0; i < schedule_.size(); ++i) {
         const ScheduleEntry& entry = schedule_[i];
         out << entry.dueTurn << "|"
@@ -1416,7 +1442,8 @@ void MemoryBank::rebuildIndex() {
 
 bool MemoryBank::rewriteFile() const {
     closeAppendStream();
-    std::string content;
+    std::string content =
+        edai::schema::header(edai::schema::kMemoryBankName, kSchemaVersion) + "\n";
     for (std::size_t i = 0; i < records_.size(); ++i) {
         content += records_[i].text;
         content += "\n";
@@ -1553,6 +1580,9 @@ bool MemoryBank::rewriteLayerFiles() const {
 bool MemoryBank::rewriteLayerFile(const std::string& path,
                                  const std::vector<LayerRecord>& records) const {
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kMemoryLayerName,
+                                edai::schema::kMemoryLayer)
+        << "\n";
     for (std::size_t i = 0; i < records.size(); ++i) {
         out << "v2|" << formatWeight(records[i].emotionalWeight) << "|"
             << records[i].bornTurn << "|"
@@ -1579,6 +1609,16 @@ bool MemoryBank::loadLayerFile(const std::string& path, std::vector<LayerRecord>
     std::string line;
     while (std::getline(in, line)) {
         const std::string cleaned = trim(line);
+        if (edai::schema::isHeader(cleaned)) {
+            const edai::schema::Header parsed =
+                edai::schema::parseHeader(cleaned);
+            if (!edai::schema::accepts(parsed, edai::schema::kMemoryLayerName,
+                                       edai::schema::kMemoryLayer)) {
+                records->clear();
+                return false;
+            }
+            continue;
+        }
         if (cleaned.empty()) {
             continue;
         }

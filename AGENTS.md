@@ -27,7 +27,9 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   lookup before the engine call and memory writeback after the reply.
 - `PromptBuilder::buildChatMl`: ChatML prompt. JSON instruction is in
   `jsonOutputInstruction()` and replaces the bracket-action rule when
-  `enableJsonOutput` is true.
+  `enableJsonOutput` is true. System blocks are declared as typed
+  `edai::ContextBlock`s and rendered by `ContextAssembler`; the assembler owns
+  the ChatML envelope, JSON reminder and first-turn few-shot.
 - `JsonReply`: dependency-free parser/renderer for the pure-JSON reply. It
   tolerates code fences and surrounding prose. `dialogue` is required.
   `toJson()` emits the canonical wire order `action, dialogue, emotion, state`;
@@ -48,8 +50,8 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   also applies `Persona::applyUserInput`, writes the user turn to `MemoryBank`,
   and calls `applyTalkTurn` so affection and willingness behave like `main.cpp`.
   `scenario_eval` is the CLI (`--scenario` or `--scenario-dir`). It can also
-  write `--json-report <file>` (prompt/raw/visible/tool state/affection per
-  turn) and `--sft-jsonl <file>` (last `mock_reply` as `kind=dialogue`
+  write `--json-report <file>` (prompt/context trace/raw/visible/tool state/
+  affection per turn) and `--sft-jsonl <file>` (last `mock_reply` as `kind=dialogue`
   completion; `tools=true` turns also emit `kind=intent` rows from
   `IntentClassifier::buildPrompt`, including `NONE` negatives). Every SFT row
   carries `"schema":"planetes.npc.v1"`. Multi-turn prompts include prior
@@ -164,11 +166,22 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   every prompt section with source, priority, raw/final tokens, and a
   `ContextTrimReason` (`empty`/`disabled`/`chitchat`/`module_budget`/
   `global_budget`). Trace code must never reorder, trim, or render prompt text;
-  `stage37_p0_contract_test` checks the trace and a baseline prompt diff keeps
-  the bytes unchanged.
-- `include/SchemaVersions.h` is the P0 schema anchor: persona v1, memory event
-  layers v2, facts v1, relationship ledger v1, context trace v1. Bump a version
-  and keep the old loader before changing an on-disk field layout.
+  `stage37_p0_contract_test` checks the trace and `stage38_golden_prompt_test`
+  keeps the bytes unchanged. `ResponseGenerator::lastContextTrace()` forwards
+  its internal builder's trace; `DebugCommands` `/context [json]` and
+  `scenario_eval --json-report` expose it via `contextTraceToJson()`.
+- `ContextAssembler` is the single ChatML renderer. `renderSystemBlocks()`
+  preserves the old rule that empty conditional blocks are skipped, while
+  persona/partner newlines are emitted even when empty. `assemble()` adds the
+  JSON reminder before `<|im_end|>` and the first-turn few-shot only when JSON
+  mode is on and history is empty. `stage40_context_assembler_test` covers the
+  envelope; golden prompts cover `PromptBuilder` end to end.
+- `include/SchemaVersions.h` is the schema anchor: persona v1, persona state v1,
+  memory event layers v2, facts v1, relationship ledger v1, schedule v1,
+  context trace v1. New writes start with `#schema=<name>.v<n>`. Loaders still
+  accept headerless legacy files; a future version or wrong name is rejected.
+  `stage39_schema_migration_test` covers legacy load, header write, reload and
+  rejection. Bump a version and keep the old loader before changing a layout.
 - On small contexts the input/generation slice is split instead of letting
   `nPredict` consume nearly all of it.
 - Multi-turn history is trimmed by dropping whole ChatML messages, never by
@@ -216,8 +229,19 @@ deltas, relation event/fact writeback, and persistence.
 section presence, source/priority, empty/disabled reasons, input truncation,
 reference trimming, and token totals matching the assembled prompt.
 
+`stage38_golden_prompt_test` compares six checked-in golden prompts (full,
+chitchat, emote, no-history JSON, empty persona, hard cap). Regenerate with
+`./stage38_golden_prompt_test --update` only for an intentional prompt change.
+
+`stage39_schema_migration_test` covers persona/state, memory bank, layer,
+facts, relationship and schedule legacy files: load, header write, reload and
+future-version rejection.
+
+`stage40_context_assembler_test` covers typed block rendering, the ChatML
+envelope, JSON reminder/few-shot rules, trace text/JSON, and `/context`.
+
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
-CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,
+CLI in Mock mode and checks the JSON report contains `contextTrace` sections. It covers persona boundaries, memory recall, malformed JSON,
 quest chains, item grants, memory-tool search, affection changes, fact
 assertions (`expect_fact`/`expect_no_fact`/`expect_fact_status`),
 relationship assertions (`expect_trust`/`expect_relation_debt`/`expect_grudge`)

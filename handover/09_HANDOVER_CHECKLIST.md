@@ -7,7 +7,7 @@
 
 - [ ] 能独立完成默认构建（`EDAI_ENABLE_LLAMA=OFF`）。
 - [ ] 能运行 `EDAI_LLM_MOCK=1 ./build_linux/edai`。
-- [ ] 能跑完 53 个 CTest 用例。
+- [ ] 能跑完 56 个 CTest 用例。
 - [ ] 能跑完 24 个场景、144 个检查。
 - [ ] 能导出并校验 38 行 SFT。
 - [ ] 知道真实模型尚未验收，不把 Mock 全绿当成模型质量。
@@ -49,6 +49,9 @@
 - [x] Prompt 安全边界统一（R-01）。
 - [x] 原子持久化 + CLI 单写者锁（R-02）。
 - [x] 缓存加载上限（R-03）。
+- [x] Prompt 拼装收口到 `ContextAssembler` + 6 份 golden prompt。
+- [x] ContextTrace 接入 `/context` 与 `scenario_eval --json-report`。
+- [x] persona/memory/facts/relationship/schedule schema 头与迁移测试。
 - [ ] CI。
 - [ ] 安装包/发行包。
 - [ ] HTTP/IPC 接口。

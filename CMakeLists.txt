@@ -103,6 +103,7 @@ target_link_libraries(stage18_security_order_test PRIVATE response_generator inp
 
 add_library(llm STATIC
     src/LlmConfig.cpp
+    src/ContextAssembler.cpp
     src/PromptBuilder.cpp
     src/MockLlmEngine.cpp
     src/LlamaCppEngine.cpp
@@ -285,6 +286,17 @@ target_link_libraries(stage36_persistence_health_test PRIVATE memory_bank)
 add_executable(stage37_p0_contract_test tests/stage37_p0_contract_test.cpp)
 target_link_libraries(stage37_p0_contract_test PRIVATE llm memory_bank)
 
+add_executable(stage38_golden_prompt_test tests/stage38_golden_prompt_test.cpp)
+target_link_libraries(stage38_golden_prompt_test PRIVATE llm memory_bank)
+target_compile_definitions(stage38_golden_prompt_test PRIVATE
+    EDAI_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+
+add_executable(stage39_schema_migration_test tests/stage39_schema_migration_test.cpp)
+target_link_libraries(stage39_schema_migration_test PRIVATE memory_bank persona)
+
+add_executable(stage40_context_assembler_test tests/stage40_context_assembler_test.cpp)
+target_link_libraries(stage40_context_assembler_test PRIVATE debug_commands llm memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -339,6 +351,9 @@ set(EDAI_TEST_TARGETS
     stage35_file_lock_test
     stage36_persistence_health_test
     stage37_p0_contract_test
+    stage38_golden_prompt_test
+    stage39_schema_migration_test
+    stage40_context_assembler_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})
@@ -351,10 +366,12 @@ endforeach()
 if(TARGET scenario_eval)
     add_test(
         NAME scenario_eval_test
-        COMMAND scenario_eval
-            --mock
-            --workdir ${CMAKE_BINARY_DIR}/testdata/scenario_eval
-            --scenario-dir ${CMAKE_SOURCE_DIR}/testdata/scenarios
+        COMMAND ${CMAKE_COMMAND}
+            -DSCENARIO_EVAL=$<TARGET_FILE:scenario_eval>
+            -DSCENARIO_DIR=${CMAKE_SOURCE_DIR}/testdata/scenarios
+            -DWORKDIR=${CMAKE_BINARY_DIR}/testdata/scenario_eval
+            -DREPORT=${CMAKE_BINARY_DIR}/testdata/scenario_eval/report.json
+            -P ${CMAKE_SOURCE_DIR}/tests/run_scenario_eval.cmake
     )
     set_tests_properties(scenario_eval_test PROPERTIES RUN_SERIAL TRUE)
 endif()

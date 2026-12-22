@@ -39,7 +39,7 @@ std::vector<std::string> readLines(const std::string& path) {
     std::ifstream in(path.c_str());
     std::string line;
     while (std::getline(in, line)) {
-        if (!line.empty()) {
+        if (!line.empty() && !edai::schema::isHeader(line)) {
             lines.push_back(line);
         }
     }

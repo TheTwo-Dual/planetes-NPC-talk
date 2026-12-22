@@ -122,6 +122,7 @@ public:
     void setAutoMemoryWriteback(bool enabled);
     void setFlags(const FeatureFlags& flags);
     const FeatureFlags& flags() const;
+    const edai::ContextTrace& lastContextTrace() const;
 
     static const char* pipelineStepLabel(int stage);
     static EmoteParts parseEmote(const std::string& text);

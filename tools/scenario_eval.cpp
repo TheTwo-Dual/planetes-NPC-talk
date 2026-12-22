@@ -94,7 +94,9 @@ bool writeJsonReport(const std::string& path,
             out << "{\"turn\": " << turn.turn
                 << ", \"user\": \"" << jsonEscape(turn.user)
                 << "\", \"prompt\": \"" << jsonEscape(turn.prompt)
-                << "\", \"raw\": \"" << jsonEscape(turn.raw)
+                << "\", \"contextTrace\": "
+                << edai::contextTraceToJson(turn.contextTrace)
+                << ", \"raw\": \"" << jsonEscape(turn.raw)
                 << "\", \"visible\": \"" << jsonEscape(turn.visible)
                 << "\", \"jsonParsed\": " << (turn.jsonParsed ? "true" : "false")
                 << ", \"jsonError\": \"" << jsonEscape(turn.jsonError)

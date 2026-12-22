@@ -64,6 +64,16 @@ bool RelationshipBook::load() {
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
+        if (edai::schema::isHeader(line)) {
+            const edai::schema::Header parsed = edai::schema::parseHeader(line);
+            if (!edai::schema::accepts(parsed,
+                                       edai::schema::kRelationshipBookName,
+                                       kSchemaVersion)) {
+                relations_.clear();
+                return false;
+            }
+            continue;
+        }
         if (line.empty() || line[0] == '#') {
             continue;
         }
@@ -104,6 +114,9 @@ bool RelationshipBook::load() {
 
 bool RelationshipBook::flush() {
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kRelationshipBookName,
+                                kSchemaVersion)
+        << "\n";
     for (std::size_t i = 0; i < relations_.size(); ++i) {
         const Relation& relation = relations_[i];
         out << sanitizeField(relation.target) << "|"

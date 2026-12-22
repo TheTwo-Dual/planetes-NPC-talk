@@ -4,9 +4,11 @@
 审查范围：`include/`、`src/`、`platform/`、`tests/`、`tools/`、`schemas/`、`docs/`、`CMakeLists.txt`、`training/`  
 审查方式：逐模块阅读 + 编译器警告 + GCC `-fanalyzer` + 全量测试 + ASan/UBSan + 场景 eval + SFT 校验
 
-> P0 后续（`framework/p0-context-trace`）：新增 context trace 与 schema 版本，
-> CTest/ASan 均为 53/53，Prompt 输出与基线逐字节一致。下文 52 个用例是
-> 硬化基线的审查记录，保留作为历史对照。
+> P0 后续（`framework/p0-context-trace`）：新增 context trace 与 schema 版本。
+> P1 后续（`framework/p1-context-assembler`）：ContextAssembler、6 份 golden
+> prompt、trace JSON、文件 schema 头与迁移测试。CTest/ASan 均为 56/56，
+> Prompt 输出与 P0 基线逐字节一致。下文 52 个用例是硬化基线的审查记录，
+> 保留作为历史对照。
 
 ## 1. 结论
 

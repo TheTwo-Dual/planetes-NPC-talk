@@ -72,6 +72,7 @@ std::string DebugCommands::helpText() {
              "  /emote off\n"
              "  /json on\n"
              "  /json off\n"
+             "  /context [json]\n"
              "  /help";
 }
 
@@ -258,6 +259,9 @@ std::string DebugCommands::execute(const std::string& line) {
         }
         return "用法: /query rewrite <text>";
     }
+    if (cmd == "/context") {
+        return cmdContext(tokens.size() >= 2 && tokens[1] == "json");
+    }
     if (cmd == "/emote") {
         if (tokens.size() < 2) {
             return "用法: /emote on | /emote off";
@@ -275,6 +279,22 @@ std::string DebugCommands::execute(const std::string& line) {
 
 std::string DebugCommands::cmdHelp() const {
     return helpText();
+}
+
+std::string DebugCommands::cmdContext(bool json) const {
+    const edai::ContextTrace* trace = nullptr;
+    if (ctx_.generator != nullptr) {
+        trace = &ctx_.generator->lastContextTrace();
+    } else if (ctx_.promptBuilder != nullptr) {
+        trace = &ctx_.promptBuilder->lastContextTrace();
+    }
+    if (trace == nullptr) {
+        return "上下文追踪未就绪。";
+    }
+    if (trace->sections.empty()) {
+        return "还没有构建过 Prompt。先发送一句话再查看 /context。";
+    }
+    return json ? edai::contextTraceToJson(*trace) : edai::formatContextTrace(*trace);
 }
 
 std::string DebugCommands::cmdPersonaList() const {

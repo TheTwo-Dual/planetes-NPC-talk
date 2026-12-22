@@ -91,9 +91,10 @@ GenerateResult
 | --- | --- |
 | `InputValidator` | UTF-8 字符长度、控制字符、ChatML 中和、越狱黑名单 |
 | `Tokenizer` | CJK 单字/二元组、ASCII 词、UTF-8 拆分 |
-| `PromptBuilder` | ChatML Prompt、分区预算、模块裁剪、记忆/事实/关系注入 |
-| `ContextTrace` | 分段记录 token、来源、优先级、裁剪原因（只读旁路） |
-| `SchemaVersions` | persona/memory/facts/relationship/trace 格式版本锚点 |
+| `PromptBuilder` | 分区预算、模块裁剪、记忆/事实/关系注入 |
+| `ContextAssembler` | typed block -> ChatML 包络、JSON reminder、首轮 few-shot |
+| `ContextTrace` | 分段记录 token、来源、优先级、裁剪原因；文本/JSON 输出 |
+| `SchemaVersions` | persona/memory/facts/relationship/schedule/trace 版本与 `#schema=` 头 |
 | `LlmConfig` | 环境变量、模型路径、nCtx/nPredict、记忆模式 |
 | `IntentClassifier` | 工具意图分类（NONE/search_memory/add_item/start_quest） |
 | `QueryRewriter` | 低分检索时用模型改写关键词 |
@@ -135,7 +136,8 @@ GenerateResult
 
 ## 4. Prompt 结构
 
-`PromptBuilder::buildChatMl` 生成 ChatML：
+`PromptBuilder::buildChatMl` 先把各分区声明为 `ContextBlock`，再由
+`ContextAssembler::assemble` 生成 ChatML：
 
 ```text
 <|im_start|>system

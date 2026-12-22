@@ -170,10 +170,10 @@ EDAI_MODEL_PATH=models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
 ctest --test-dir build_linux --output-on-failure
 ```
 
-当前分支（`framework/p0-context-trace`）：
+当前分支（`framework/p1-context-assembler`）：
 
 ```text
-53 / 53 passed
+56 / 56 passed
 ```
 
 ### 4.2 单测
@@ -201,6 +201,10 @@ ctest --test-dir build_linux --output-on-failure
 144 checks / 144 passed
 ```
 
+`--json-report` 的每个 turn 现在包含 `contextTrace`，字段与
+`contextTraceToJson()` 一致：`schema/nCtx/budget*/promptTokens/inputTokens/
+trimmedEntries/hardCap/sections[]`。
+
 ### 4.4 SFT 导出与校验
 
 ```bash
@@ -226,10 +230,10 @@ UBSAN_OPTIONS=halt_on_error=1 \
 ctest --test-dir build_san --output-on-failure
 ```
 
-当前分支（`framework/p0-context-trace`）：
+当前分支（`framework/p1-context-assembler`）：
 
 ```text
-53 / 53 passed
+56 / 56 passed
 ```
 
 ## 5. 数据与文件位置

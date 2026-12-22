@@ -1,6 +1,7 @@
 #ifndef EDAI_SCENARIO_EVAL_H
 #define EDAI_SCENARIO_EVAL_H
 
+#include "ContextTrace.h"
 #include "ILlmEngine.h"
 
 #include <string>
@@ -51,6 +52,7 @@ struct ScenarioTurnResult {
     int turn = 0;
     std::string user;
     std::string prompt;
+    edai::ContextTrace contextTrace;
     std::string raw;
     std::string visible;
     bool jsonParsed = false;

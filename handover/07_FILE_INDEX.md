@@ -28,9 +28,10 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | 文件 | 作用 |
 | --- | --- |
 | `include/ResponseGenerator.h` | 10 步管线、GenerateResult、模式 |
-| `include/PromptBuilder.h` | ChatML、预算、记忆/事实/关系注入、context trace |
-| `include/ContextTrace.h` | 分段 token/来源/裁剪原因 trace |
-| `include/SchemaVersions.h` | persona/memory/facts/relationship/trace schema 版本 |
+| `include/PromptBuilder.h` | 分区预算、记忆/事实/关系注入、context trace |
+| `include/ContextAssembler.h` | typed block -> ChatML 包络、JSON reminder、few-shot |
+| `include/ContextTrace.h` | 分段 token/来源/裁剪原因 trace、文本/JSON |
+| `include/SchemaVersions.h` | persona/memory/facts/relationship/schedule/trace 版本与头 |
 | `include/InputValidator.h` | 输入校验、安全、ChatML 中和 |
 | `include/Tokenizer.h` | CJK/ASCII tokenization、UTF-8 拆分 |
 | `include/Persona.h` | 人设、好感度、意愿、状态、人生记忆 |
@@ -68,7 +69,8 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | 文件 | 作用 |
 | --- | --- |
 | `src/ResponseGenerator.cpp` | 管线、缓存、工具、JSON 后处理、写回 |
-| `src/PromptBuilder.cpp` | Prompt 组装、预算、裁剪 |
+| `src/PromptBuilder.cpp` | 分区声明、预算、裁剪 |
+| `src/ContextAssembler.cpp` | ChatML 渲染、JSON reminder、few-shot |
 | `src/InputValidator.cpp` | UTF-8 长度、控制字符、ChatML、黑名单 |
 | `src/Tokenizer.cpp` | CJK unigram/bigram、ASCII 词 |
 | `src/Persona.cpp` | persona 加载/保存、状态、意愿、格式化 |
@@ -101,7 +103,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-52 个测试源文件，53 个 CTest 用例（`scenario_eval_test` 是第 53 个）。
+55 个测试源文件，56 个 CTest 用例（`scenario_eval_test` 是第 56 个）。
 
 主要覆盖：
 
@@ -138,6 +140,10 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 - `stage35_*`：跨进程文件锁。
 - `stage36_*`：持久化写失败/降级上报。
 - `stage37_*`：P0 schema 常量/context trace/裁剪原因。
+- `stage38_*`：6 份 golden prompt 逐字节回归。
+- `stage39_*`：persona/memory/layer/facts/relationship/schedule 迁移。
+- `stage40_*`：ContextAssembler、trace JSON、`/context`。
+- `scenario_eval_test`：24 个场景 + JSON 报告 `contextTrace` 检查。
 - `17_2_*`、`17_5_*`、`17_6_*`、`24_*`：工具/路由/后处理/状态解析/性能阶段测试。
 
 ## 5. 场景
@@ -233,7 +239,8 @@ relationship_*.txt
 schedule_*.txt
 data/saves/
 data/user_profile.txt
-testdata/stage26/ ... testdata/stage33/
+testdata/stage26/ ... testdata/stage40/
+testdata/golden/
 testdata/scenario_eval/
 third_party/llama.cpp/
 *.o *.a *.obj *.lib *.exe

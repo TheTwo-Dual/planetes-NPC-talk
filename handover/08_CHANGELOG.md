@@ -1,5 +1,32 @@
 # 变更记录（归档）
 
+## framework/p1-context-assembler — 2026-12-17
+
+框架升级 P1：把 Prompt 拼装收口到 `ContextAssembler`，并补齐可观测性、
+回归测试和文件版本头。Prompt 字节保持不变。
+
+- 新增 `include/ContextAssembler.h` / `src/ContextAssembler.cpp`：
+  `ContextBlock` 声明分区，`renderSystemBlocks()` 负责空块/前缀/后缀，
+  `assemble()` 负责 ChatML 包络、JSON reminder 和首轮 few-shot。
+- `PromptBuilder::buildChatMl` 改为声明 18 个 typed system block，再交给
+  `ContextAssembler`；persona/partner 即使为空也保留换行。
+- 新增 `tests/stage38_golden_prompt_test.cpp` 和 `testdata/golden/`：
+  full、chitchat、emote、no_history_json、empty_persona、hard_cap
+  六份 golden prompt 逐字节比较。
+- 新增 `contextTraceToJson()`；`scenario_eval --json-report` 每个 turn
+  写入 `contextTrace`。
+- 新增 `DebugCommands /context [json]`；`ResponseGenerator::lastContextTrace()`
+  转发内部 builder 的 trace。
+- `SchemaVersions.h` 增加 `#schema=<name>.v<n>` 头、`parseHeader`/`accepts`；
+  Persona、Persona state、MemoryBank、memory layer、MemoryFacts、
+  RelationshipBook、schedule 的新写入都带头。
+- 新增 `tests/stage39_schema_migration_test.cpp`：旧文件加载、头写入、重载、
+  未来版本拒绝。
+- 新增 `tests/stage40_context_assembler_test.cpp`：typed block、ChatML、
+  JSON 规则、trace 文本/JSON、`/context`。
+- 验证：CTest 56/56，ASan/UBSan 56/56，场景 24/24 + 144/144，
+  SFT 38 行 0 bad，默认构建 0 warnings。
+
 ## framework/p0-context-trace — 2026-12-17
 
 框架升级 P0：只增加可观测性和 schema 锚点，不改变 Prompt 输出。

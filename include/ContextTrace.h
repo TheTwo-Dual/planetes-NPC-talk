@@ -4,6 +4,7 @@
 #include "SchemaVersions.h"
 
 #include <cstddef>
+#include <cstdio>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -168,6 +169,67 @@ inline std::string formatContextTrace(const ContextTrace& trace) {
             << " included=" << (section.included ? "true" : "false")
             << " reason=" << contextTrimReasonName(section.trimReason) << "\n";
     }
+    return out.str();
+}
+
+inline std::string contextTraceJsonEscape(const std::string& text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x",
+                                  static_cast<unsigned int>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+inline std::string contextTraceToJson(const ContextTrace& trace) {
+    std::ostringstream out;
+    out << "{\"schema\":" << ContextTrace::kSchemaVersion
+        << ",\"nCtx\":" << trace.nCtx
+        << ",\"budgetTotal\":" << trace.budgetTotal
+        << ",\"budgetPersona\":" << trace.budgetPersona
+        << ",\"budgetMemory\":" << trace.budgetMemory
+        << ",\"budgetWindow\":" << trace.budgetWindow
+        << ",\"budgetKnowledge\":" << trace.budgetKnowledge
+        << ",\"promptTokens\":" << trace.promptTokens
+        << ",\"inputTokens\":" << trace.inputTokens
+        << ",\"trimmedEntries\":" << trace.trimmedEntries
+        << ",\"hardCap\":" << (trace.hardCap ? "true" : "false")
+        << ",\"sections\":[";
+    for (std::size_t i = 0; i < trace.sections.size(); ++i) {
+        const ContextSectionTrace& section = trace.sections[i];
+        if (i != 0) {
+            out << ",";
+        }
+        out << "{\"kind\":\"" << contextSectionKindName(section.kind)
+            << "\",\"priority\":\"" << contextPriorityName(section.priority)
+            << "\",\"source\":\"" << contextTraceJsonEscape(section.source)
+            << "\",\"rawTokens\":" << section.rawTokens
+            << ",\"finalTokens\":" << section.finalTokens
+            << ",\"rawLines\":" << section.rawLines
+            << ",\"finalLines\":" << section.finalLines
+            << ",\"included\":" << (section.included ? "true" : "false")
+            << ",\"truncated\":" << (section.truncated() ? "true" : "false")
+            << ",\"trimReason\":\"" << contextTrimReasonName(section.trimReason)
+            << "\"}";
+    }
+    out << "]}";
     return out.str();
 }
 

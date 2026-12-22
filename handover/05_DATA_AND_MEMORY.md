@@ -9,12 +9,12 @@
 | --- | --- | --- | --- |
 | 人设 | `data/personas/<role>.txt` | `key=value` | 人工 / DebugCommands |
 | 运行状态 | `data/saves/<role>.state` | `key=value` | `Persona::saveState` |
-| 事件记忆 | `memory_bank_<role>.txt` | 一行一条文本 | `MemoryBank` |
-| hot 层 | `memory_bank_<role>.hot.txt` | `v2|...` | `MemoryBank` |
+| 事件记忆 | `memory_bank_<role>.txt` | 首行 `#schema=planetes.memory_bank.v2`，一行一条文本 | `MemoryBank` |
+| hot 层 | `memory_bank_<role>.hot.txt` | 首行 `#schema=planetes.memory_layer.v2`，之后 `v2|...` | `MemoryBank` |
 | warm 层 | `memory_bank_<role>.warm.txt` | `v2|...` | `MemoryBank` |
 | cold 层 | `memory_bank_<role>.cold.txt` | `v2|...` | `MemoryBank` |
-| 事实 | `memory_facts_<role>.txt` | 14 字段 `|` 分隔 | `MemoryFacts` |
-| 关系 | `relationship_<role>.txt` | 6 字段 `|` 分隔 | `RelationshipBook` |
+| 事实 | `memory_facts_<role>.txt` | 首行 `#schema=planetes.memory_facts.v1`，之后 14 字段 `|` 分隔 | `MemoryFacts` |
+| 关系 | `relationship_<role>.txt` | 首行 `#schema=planetes.relationship.v1`，之后 6 字段 `|` 分隔 | `RelationshipBook` |
 | 日程 | `schedule_<role>.txt` | 6 字段 `|` 分隔 | `MemoryBank` |
 | 回复缓存 | `cache.dat` | 自定义二进制/长度前缀 | `IntelligentCache` |
 | 世界书 | `data/lorebook.txt` | `keyword=lore` | 人工 |
@@ -94,6 +94,10 @@ mood=平静
 ## 4. 事件记忆
 
 ### 4.1 原始文件
+
+所有新写入的记忆文件第一行都是 `#schema=<name>.v<n>`。加载器把该行当注释跳过，
+因此无头旧文件仍可读取；如果文件名匹配但版本高于当前 `kSchemaVersion`，加载失败，
+不会静默降级。迁移测试见 `stage39_schema_migration_test`。
 
 `memory_bank_<role>.txt` 每行一条文本。写入前会：
 

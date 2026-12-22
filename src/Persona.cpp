@@ -99,6 +99,15 @@ bool Persona::loadPersona(const std::string& configPath) {
     std::string line;
     while (std::getline(in, line)) {
         const std::string cleaned = trim(line);
+        if (edai::schema::isHeader(cleaned)) {
+            const edai::schema::Header parsed = edai::schema::parseHeader(cleaned);
+            if (!edai::schema::accepts(parsed, edai::schema::kPersonaName,
+                                       kSchemaVersion)) {
+                resetFields();
+                return false;
+            }
+            continue;
+        }
         if (cleaned.empty() || cleaned[0] == '#') {
             continue;
         }
@@ -121,6 +130,7 @@ bool Persona::save(const std::string& configPath) const {
         return false;
     }
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kPersonaName, kSchemaVersion) << "\n";
     out << "name=" << name_ << "\n";
     if (!age_.empty()) {
         out << "age=" << age_ << "\n";
@@ -189,6 +199,14 @@ bool Persona::loadState(const std::string& statePath) {
     bool loaded = false;
     while (std::getline(in, line)) {
         const std::string cleaned = trim(line);
+        if (edai::schema::isHeader(cleaned)) {
+            const edai::schema::Header parsed = edai::schema::parseHeader(cleaned);
+            if (!edai::schema::accepts(parsed, edai::schema::kPersonaStateName,
+                                       edai::schema::kPersonaState)) {
+                return false;
+            }
+            continue;
+        }
         if (cleaned.empty() || cleaned[0] == '#') {
             continue;
         }
@@ -211,6 +229,9 @@ bool Persona::saveState(const std::string& statePath) const {
         return false;
     }
     std::ostringstream out;
+    out << edai::schema::header(edai::schema::kPersonaStateName,
+                                edai::schema::kPersonaState)
+        << "\n";
     out << "affection=" << affection_ << "\n";
     out << "state=" << currentState_ << "\n";
     out << "talkWillingness=" << talkWillingness_ << "\n";

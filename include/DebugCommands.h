@@ -76,6 +76,7 @@ private:
     std::string cmdQueryRewrite(const std::string& text) const;
     std::string cmdEmote(const std::string& mode);
     std::string cmdJson(const std::string& mode);
+    std::string cmdContext(bool json) const;
 
     void bindPersona();
     std::string resolvePersonaPath(const std::string& name) const;

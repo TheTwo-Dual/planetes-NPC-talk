@@ -781,6 +781,10 @@ const FeatureFlags& ResponseGenerator::flags() const {
     return flags_;
 }
 
+const edai::ContextTrace& ResponseGenerator::lastContextTrace() const {
+    return promptBuilder_.lastContextTrace();
+}
+
 std::string ResponseGenerator::pick(const std::vector<std::string>& items) const {
     std::uniform_int_distribution<std::size_t> dist(0, items.size() - 1);
     return items[dist(rng_)];
