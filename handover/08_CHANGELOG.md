@@ -1,0 +1,80 @@
+# 变更记录（归档）
+
+## v0.2.0 — 2026-12-17
+
+交接基线：`ad21a21`（Merge PR #1: Release v0.2.0）  
+功能提交：`e5acd88`（Harden dialogue pipeline and unify NPC JSON contract）  
+版本提交：`98cf3d0`（Release v0.2.0）
+
+### 对话管线与安全
+
+- 输入长度改为 UTF-8 字符计数，中文不再按字节误判超长。
+- 统一 ChatML 特殊 token 中和：
+  - `InputValidator`
+  - `PromptBuilder`
+  - `IntentClassifier`
+  - `DialogueMemory`
+  - `MemoryBank`
+  - `MemoryFacts`
+  - `RelationshipBook`
+- JSON `state` 回写 `PromptBuilder`，下一轮 Prompt 能看到状态变化。
+- 中文 NPC speaker ID 保留，不再被 ASCII role 规则丢掉。
+- assistant 侧关系事件记录：NPC 拒绝/道歉也会影响关系账本。
+- 记忆字段统一清洗，避免 `|`/换行/ChatML 破坏行式存储。
+
+### JSON 契约
+
+- 新增 `planetes.npc.v1` 规范标识。
+- 新增权威 schema：
+  - `schemas/planetes.npc.v1.schema.json`
+- 新增兼容视图：
+  - `schemas/npc_reply.schema.json`
+  - `schemas/intent.schema.json`
+- 新增 `docs/json-contract.md`。
+- 新增 `tools/validate_sft.py`，无第三方依赖。
+- 字段顺序固定：`action, dialogue, emotion, state`。
+- `state` 规范键：`gameTime/npcLocation/npcState/playerState/weather/lastEvent`。
+- 工具意图独立：`NONE/search_memory/add_item/start_quest`。
+
+### 记忆与关系
+
+- 事件记忆保存 `eventType/location/gameTime/importance/speakerId/appearanceID`。
+- hot/warm/cold 统一检索，IDF + importance + layer boost。
+- 事实层支持来源、状态、置信度、传闻 provenance。
+- 关系账本按对象记录 trust/debt/grudge。
+- 日程、旁听、多跳传闻、显式关系事件已落地。
+- 人生记忆 `life_memory` 注入 Prompt。
+
+### 测试与评测
+
+- CTest：49 个用例。
+- 场景：24 个 `.scn`，144 个检查。
+- SFT：38 行（32 dialogue / 6 intent），校验 0 bad。
+- 新增/加强：
+  - 事实抽取/状态/冲突
+  - 关系账本/assistant 侧
+  - 日程/旁听/传闻
+  - JSON 输出/缓存重解析/state 同步
+  - 跨层记忆/摘要/缓存失效
+
+### 工程
+
+- 项目版本从 `0.1.0` 升到 `0.2.0`。
+- 新增/更新交接文档与归档。
+- `legacy_extract` 仍保留原始归档代码，默认不编译。
+
+### 发布说明
+
+- PR #1：`https://github.com/TheTwo-Dual/planetes-NPC-talk/pull/1`
+- 合并提交：`ad21a21`
+- 原 `v0.2.0` release tag 指向 `release/v0.2.0` 的 `98cf3d0`。
+- 交接版本使用新的 handover tag/release 指向交接提交，避免移动旧 tag。
+
+## v0.1.0 — 初始版本
+
+- 原始可构建 MVP。
+- Qwen2.5-0.5B/1.5B GGUF 支持（可选）。
+- Mock 引擎。
+- 基础人设、知识库、世界书、短期记忆。
+- 早期 JSON 输出/动作描写。
+- 详细历史见 `Hello1.txt`、`jieidian1.txt` 和 Git 历史。
