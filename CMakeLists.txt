@@ -282,6 +282,9 @@ target_include_directories(stage35_file_lock_test PRIVATE ${CMAKE_SOURCE_DIR}/in
 add_executable(stage36_persistence_health_test tests/stage36_persistence_health_test.cpp)
 target_link_libraries(stage36_persistence_health_test PRIVATE memory_bank)
 
+add_executable(stage37_p0_contract_test tests/stage37_p0_contract_test.cpp)
+target_link_libraries(stage37_p0_contract_test PRIVATE llm memory_bank)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -335,6 +338,7 @@ set(EDAI_TEST_TARGETS
     stage34_prompt_injection_test
     stage35_file_lock_test
     stage36_persistence_health_test
+    stage37_p0_contract_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

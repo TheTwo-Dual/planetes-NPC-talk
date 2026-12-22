@@ -3,6 +3,10 @@
 基线：`main` @ `ad21a21`（v0.2.0）  
 原则：先闭环、再智能；先可回放、再并发；先 Mock 全绿、再真实模型。
 
+> 框架升级 P0（context trace + schema 版本）已在
+> `framework/p0-context-trace` 落地，详见 `08_CHANGELOG.md`。本文件的 P0
+> 是更早的“进游戏”阶段，不是同一套编号。
+
 ## P0：让它真正能进游戏
 
 ### P0-1 定义后端接口

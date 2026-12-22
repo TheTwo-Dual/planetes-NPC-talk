@@ -1,6 +1,7 @@
 #ifndef EDAI_PROMPT_BUILDER_H
 #define EDAI_PROMPT_BUILDER_H
 
+#include "ContextTrace.h"
 #include "DialogueMemory.h"
 #include "Entity.h"
 #include "FeatureFlags.h"
@@ -96,6 +97,7 @@ public:
     int lastInputTokens() const;
     int lastBudgetTotal() const;
     int lastTrimmedEntries() const;
+    const edai::ContextTrace& lastContextTrace() const;
 
     std::string formatReferences(const std::vector<KnowledgeBase::Hit>& hits) const;
     const LlmConfig& config() const;
@@ -113,6 +115,7 @@ private:
     mutable int lastInputTokens_;
     mutable int lastBudgetTotal_;
     mutable int lastTrimmedEntries_;
+    mutable edai::ContextTrace lastContextTrace_;
     mutable bool warnedSmallCtx_;
 
     static int countNonEmptyLines(const std::string& text);

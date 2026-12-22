@@ -83,11 +83,11 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 | 项目 | 结果 |
 | --- | --- |
-| CTest（52 个用例，等价执行） | **52 / 52 passed** |
-| ASan + UBSan（52 个用例） | **52 / 52 passed** |
+| CTest（53 个用例） | **53 / 53 passed** |
+| ASan + UBSan（53 个用例） | **53 / 53 passed** |
 | 场景 eval（24 个 `.scn`） | **24 / 24 scenarios, 144 / 144 checks passed** |
 | SFT 校验 | **38 rows, bad 0** |
-| 默认构建源码编译警告 | 0 个（`hasItem` 警告已清理） |
+| 默认构建源码编译警告 | 0 个（`-Wall -Wextra -Wpedantic`） |
 | 真实 GGUF 推理 | **未验收**（当前环境没有做真实模型评测） |
 
 ## 先看这三个风险
@@ -107,7 +107,9 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 ## 版本与发布
 
-- `v0.2.0` 是当前代码版本。
+- `v0.2.0` 是当前源码版本号；`v0.3.0-hardening` 是硬化发布标签。
+- `framework/p0-context-trace` 分支落地 P0：context trace + schema 版本，
+  Prompt 输出保持不变。
 - PR #1 已合并到 `main`，合并提交 `ad21a21`。
 - 原有 `v0.2.0` release tag 指向 `release/v0.2.0` 的 `98cf3d0`；
   交接版本会以新的 tag/release 指向 `main` 的交接提交，避免移动旧 tag。

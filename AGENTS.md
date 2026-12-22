@@ -160,6 +160,15 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   injection has a small floor so a cold hint still fits on short contexts.
   Tool results are always injected, even on short chitchat turns, because they
   are facts the NPC must know immediately.
+- `PromptBuilder::lastContextTrace()` is a read-only side channel. It records
+  every prompt section with source, priority, raw/final tokens, and a
+  `ContextTrimReason` (`empty`/`disabled`/`chitchat`/`module_budget`/
+  `global_budget`). Trace code must never reorder, trim, or render prompt text;
+  `stage37_p0_contract_test` checks the trace and a baseline prompt diff keeps
+  the bytes unchanged.
+- `include/SchemaVersions.h` is the P0 schema anchor: persona v1, memory event
+  layers v2, facts v1, relationship ledger v1, context trace v1. Bump a version
+  and keep the old loader before changing an on-disk field layout.
 - On small contexts the input/generation slice is split instead of letting
   `nPredict` consume nearly all of it.
 - Multi-turn history is trimmed by dropping whole ChatML messages, never by
@@ -202,6 +211,10 @@ and provenance persistence.
 
 `stage33_relation_event_test` covers explicit relationship actions, ledger
 deltas, relation event/fact writeback, and persistence.
+
+`stage37_p0_contract_test` covers the P0 schema constants and the context trace:
+section presence, source/priority, empty/disabled reasons, input truncation,
+reference trimming, and token totals matching the assembled prompt.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode. It covers persona boundaries, memory recall, malformed JSON,

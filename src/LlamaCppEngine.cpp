@@ -8,6 +8,7 @@
 #include "llama.h"
 #endif
 
+#ifdef EDAI_ENABLE_LLAMA
 namespace {
 
 // Keeps small models on the JSON contract: they can still choose the content,
@@ -19,7 +20,8 @@ object ::= "{" ws (string ws ":" ws string (ws "," ws string ws ":" ws string)*)
 ws ::= [ \t\n\r]*
 )GBNF";
 
-}
+}  // namespace
+#endif
 
 LlamaCppEngine::LlamaCppEngine(const LlmConfig& config)
     : config_(config),

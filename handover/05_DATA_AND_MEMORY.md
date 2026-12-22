@@ -25,6 +25,20 @@
 
 运行文件不要提交到 Git；`.gitignore` 已覆盖大部分。
 
+### Schema 版本（P0）
+
+`include/SchemaVersions.h` 是当前格式锚点：
+
+| 数据 | 版本 | 说明 |
+| --- | --- | --- |
+| persona | v1 | `key=value`，`life_memory` 可重复 |
+| memory event layers | v2 | `v2\|...`，旧 `weight\|turn\|...` 仍可读 |
+| memory facts | v1 | `\|` 分隔，尾部 provenance 可选 |
+| relationship ledger | v1 | `\|` 分隔 |
+| context trace | v1 | 仅内存对象，不落盘 |
+
+P0 只声明版本，不改变文件头。修改字段布局时必须先升版本并保留旧加载器。
+
 ## 2. 人设文件
 
 格式：

@@ -3,6 +3,7 @@
 
 #include "MemoryFacts.h"
 #include "RelationshipBook.h"
+#include "SchemaVersions.h"
 #include "Tokenizer.h"
 
 #include <cstdint>
@@ -14,6 +15,8 @@
 
 class MemoryBank {
 public:
+    static constexpr int kSchemaVersion = edai::schema::kMemoryBank;
+
     enum class Layer {
         Hot,
         Warm,

@@ -92,6 +92,8 @@ GenerateResult
 | `InputValidator` | UTF-8 字符长度、控制字符、ChatML 中和、越狱黑名单 |
 | `Tokenizer` | CJK 单字/二元组、ASCII 词、UTF-8 拆分 |
 | `PromptBuilder` | ChatML Prompt、分区预算、模块裁剪、记忆/事实/关系注入 |
+| `ContextTrace` | 分段记录 token、来源、优先级、裁剪原因（只读旁路） |
+| `SchemaVersions` | persona/memory/facts/relationship/trace 格式版本锚点 |
 | `LlmConfig` | 环境变量、模型路径、nCtx/nPredict、记忆模式 |
 | `IntentClassifier` | 工具意图分类（NONE/search_memory/add_item/start_quest） |
 | `QueryRewriter` | 低分检索时用模型改写关键词 |

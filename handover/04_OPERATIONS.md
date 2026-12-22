@@ -170,10 +170,10 @@ EDAI_MODEL_PATH=models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
 ctest --test-dir build_linux --output-on-failure
 ```
 
-当前交接基线：
+当前分支（`framework/p0-context-trace`）：
 
 ```text
-52 / 52 passed
+53 / 53 passed
 ```
 
 ### 4.2 单测
@@ -226,10 +226,10 @@ UBSAN_OPTIONS=halt_on_error=1 \
 ctest --test-dir build_san --output-on-failure
 ```
 
-当前交接基线：
+当前分支（`framework/p0-context-trace`）：
 
 ```text
-52 / 52 passed
+53 / 53 passed
 ```
 
 ## 5. 数据与文件位置

@@ -7,7 +7,7 @@
 
 - [ ] 能独立完成默认构建（`EDAI_ENABLE_LLAMA=OFF`）。
 - [ ] 能运行 `EDAI_LLM_MOCK=1 ./build_linux/edai`。
-- [ ] 能跑完 52 个 CTest 用例。
+- [ ] 能跑完 53 个 CTest 用例。
 - [ ] 能跑完 24 个场景、144 个检查。
 - [ ] 能导出并校验 38 行 SFT。
 - [ ] 知道真实模型尚未验收，不把 Mock 全绿当成模型质量。

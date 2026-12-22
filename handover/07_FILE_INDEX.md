@@ -28,7 +28,9 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | 文件 | 作用 |
 | --- | --- |
 | `include/ResponseGenerator.h` | 10 步管线、GenerateResult、模式 |
-| `include/PromptBuilder.h` | ChatML、预算、记忆/事实/关系注入 |
+| `include/PromptBuilder.h` | ChatML、预算、记忆/事实/关系注入、context trace |
+| `include/ContextTrace.h` | 分段 token/来源/裁剪原因 trace |
+| `include/SchemaVersions.h` | persona/memory/facts/relationship/trace schema 版本 |
 | `include/InputValidator.h` | 输入校验、安全、ChatML 中和 |
 | `include/Tokenizer.h` | CJK/ASCII tokenization、UTF-8 拆分 |
 | `include/Persona.h` | 人设、好感度、意愿、状态、人生记忆 |
@@ -99,7 +101,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-51 个测试源文件，52 个 CTest 用例（`scenario_eval_test` 是第 52 个）。
+52 个测试源文件，53 个 CTest 用例（`scenario_eval_test` 是第 53 个）。
 
 主要覆盖：
 
@@ -135,6 +137,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 - `stage34_*`：Prompt 注入边界/缓存重检。
 - `stage35_*`：跨进程文件锁。
 - `stage36_*`：持久化写失败/降级上报。
+- `stage37_*`：P0 schema 常量/context trace/裁剪原因。
 - `17_2_*`、`17_5_*`、`17_6_*`、`24_*`：工具/路由/后处理/状态解析/性能阶段测试。
 
 ## 5. 场景

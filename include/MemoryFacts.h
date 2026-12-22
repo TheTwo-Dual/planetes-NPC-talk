@@ -1,6 +1,8 @@
 #ifndef EDAI_MEMORY_FACTS_H
 #define EDAI_MEMORY_FACTS_H
 
+#include "SchemaVersions.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -10,6 +12,8 @@
 // updated, superseded, and retrieved without re-reading a whole conversation.
 class MemoryFacts {
 public:
+    static constexpr int kSchemaVersion = edai::schema::kMemoryFacts;
+
     struct Fact {
         std::string subject;    // player / npc:<role> / village
         std::string predicate;  // identity / promise / debt / item / stored_item / quest / knowledge / relation

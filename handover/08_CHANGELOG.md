@@ -1,5 +1,25 @@
 # 变更记录（归档）
 
+## framework/p0-context-trace — 2026-12-17
+
+框架升级 P0：只增加可观测性和 schema 锚点，不改变 Prompt 输出。
+
+- 新增 `include/ContextTrace.h`：按 section 记录 `kind`、`priority`、
+  `source`、`rawTokens`/`finalTokens`、`rawLines`/`finalLines`、
+  `included` 和 `trimReason`。
+- `PromptBuilder::lastContextTrace()` 暴露最近一次拼装的 trace；覆盖
+  safety、persona、life memory、JSON/emote、scene、profile、emotion、
+  summary、lore、relationship、fact、memory、tool、references、history、
+  input 共 20 个 section。
+- 新增 `include/SchemaVersions.h`：persona v1、memory event layers v2、
+  facts v1、relationship ledger v1、context trace v1。
+- 新增 `tests/stage37_p0_contract_test.cpp`：覆盖 schema 常量、空/禁用
+  原因、输入截断、参考资料裁剪和 token 总数。
+- 修复 `LlamaCppEngine` 在 `EDAI_ENABLE_LLAMA=OFF` 下的未使用 grammar
+  警告，`-Wall -Wextra -Wpedantic` 构建回到 0 warnings。
+- 验证：CTest 53/53，ASan/UBSan 53/53，场景 24/24 + 144/144，
+  SFT 38 行 0 bad；`stage4` 等 Prompt 输出与 P0 前构建逐字节一致。
+
 ## hardening/p0-p1 — 2026-12-17
 
 基于 `v0.2.0-handover`（`b741eb5`）的硬化分支。

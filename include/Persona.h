@@ -2,12 +2,15 @@
 #define EDAI_PERSONA_H
 
 #include "GameContext.h"
+#include "SchemaVersions.h"
 
 #include <string>
 #include <vector>
 
 class Persona {
 public:
+    static constexpr int kSchemaVersion = edai::schema::kPersona;
+
     static const char* talkRefusedReply();
     static std::string talkRefusedReply(const std::string& name);
 

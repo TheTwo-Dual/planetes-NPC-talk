@@ -351,11 +351,27 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     lastInputTokens_ = 0;
     lastBudgetTotal_ = 0;
     lastTrimmedEntries_ = 0;
+    lastContextTrace_ = edai::ContextTrace();
     resetTokenEstimateCache();
     warnIfSmallContext(config_.nCtx, &warnedSmallCtx_);
 
     const Budget budget = computeBudget(config_.nCtx, config_.nPredict);
     lastBudgetTotal_ = budget.total;
+    const bool hardCap = config_.nCtx >= 1024;
+
+    edai::ContextTrace trace;
+    trace.nCtx = config_.nCtx;
+    trace.budgetTotal = budget.total;
+    trace.budgetPersona = budget.persona;
+    trace.budgetMemory = budget.memory;
+    trace.budgetWindow = budget.window;
+    trace.budgetKnowledge = budget.knowledge;
+    trace.hardCap = hardCap;
+    trace.sections.reserve(20);
+
+    using edai::ContextPriority;
+    using edai::ContextSectionKind;
+    using edai::ContextTrimReason;
 
     // 纯闲聊：无知识命中 + 情绪平静 + 输入不足 8 字。
     // 只保留 Persona / GameContext / 记忆（外加安全守则，属安全红线）。
@@ -523,11 +539,125 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     neutralizeBlock(&secFoot);
     neutralizeBlock(&brevityBlock);
 
+    // ---- P0 上下文追踪 ----
+    // Trace 只记录拼装结果，不参与任何裁剪或排序，保证 Prompt 字节不变。
+    auto addTrace = [&](ContextSectionKind kind, ContextPriority priority,
+                        const std::string& source, const std::string& text,
+                        ContextTrimReason emptyReason) {
+        edai::ContextSectionTrace section;
+        section.kind = kind;
+        section.priority = priority;
+        section.source = source;
+        section.rawTokens = estimateTokens(text);
+        section.finalTokens = section.rawTokens;
+        section.rawLines = countNonEmptyLines(text);
+        section.finalLines = section.rawLines;
+        section.included = !text.empty();
+        section.trimReason = section.included ? ContextTrimReason::None : emptyReason;
+        trace.sections.push_back(section);
+    };
+
+    auto recordFinal = [&](ContextSectionKind kind, const std::string& text,
+                           ContextTrimReason reason) {
+        edai::ContextSectionTrace* section = trace.find(kind);
+        if (section == nullptr) {
+            return;
+        }
+        const int finalTokens = estimateTokens(text);
+        const int finalLines = countNonEmptyLines(text);
+        const bool included = !text.empty();
+        const bool wasIncluded = section->included;
+        section->finalTokens = finalTokens;
+        section->finalLines = finalLines;
+        section->included = included;
+        if (included != wasIncluded || finalTokens != section->rawTokens ||
+            finalLines != section->rawLines) {
+            section->trimReason = reason;
+        }
+    };
+
+    const std::string personaSource =
+        (persona != nullptr && persona->loaded())
+            ? "persona:formatStructuredPrompt"
+            : "config:systemPrompt";
+    const std::string memorySource =
+        (!recalledMemories.empty() && recalledMemories != "search_memory")
+            ? "recalled_memories"
+            : "memory_bank:buildPromptInjection";
+
+    addTrace(ContextSectionKind::SafetyHeader, ContextPriority::Hard,
+             "securityHeader", secHead,
+             flags_.enableSecurity ? ContextTrimReason::Empty : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::Persona, ContextPriority::High, personaSource,
+             personaBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::LifeMemory, ContextPriority::Low,
+             "persona:lifeMemories", lifeBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::JsonInstruction, ContextPriority::High,
+             "prompt:jsonInstruction", jsonBlock,
+             flags_.enableJsonOutput ? ContextTrimReason::Empty : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::EmoteInstruction, ContextPriority::Low,
+             "prompt:emoteInstruction", emoteBlock,
+             (flags_.enableEmote && !flags_.enableJsonOutput)
+                 ? ContextTrimReason::Empty
+                 : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::Partner, ContextPriority::High,
+             "prompt:partnerPromptLine", partnerBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::GameContext, ContextPriority::High,
+             "game_context:describe", gameBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::UserProfile, ContextPriority::Low,
+             "user_profile:systemPromptSnippet", profileBlock,
+             chitchat ? ContextTrimReason::Chitchat : ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::Emotion, ContextPriority::Low,
+             "sentiment:emotion", emotionBlock,
+             chitchat ? ContextTrimReason::Chitchat
+                      : (flags_.enableSentiment ? ContextTrimReason::Empty
+                                                : ContextTrimReason::Disabled));
+    addTrace(ContextSectionKind::HistorySummary, ContextPriority::Normal,
+             "dialogue_memory:formatHistoricalSummaries", windowBlock,
+             ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::Lorebook, ContextPriority::Normal,
+             "lorebook:formatMatches", loreBlock,
+             chitchat ? ContextTrimReason::Chitchat
+                      : (flags_.enableLorebook ? ContextTrimReason::Empty
+                                               : ContextTrimReason::Disabled));
+    addTrace(ContextSectionKind::Relationship, ContextPriority::Normal,
+             "memory_bank:formatRelations", relationBlock,
+             (flags_.enableMemoryBank && memoryBank_ != nullptr)
+                 ? ContextTrimReason::Empty
+                 : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::Fact, ContextPriority::Normal,
+             "memory_bank:formatFacts", factBlock,
+             (flags_.enableMemoryBank && memoryBank_ != nullptr)
+                 ? ContextTrimReason::Empty
+                 : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::Memory, ContextPriority::Normal, memorySource,
+             memoryBlock,
+             (flags_.enableMemoryBank || !recalledMemories.empty())
+                 ? ContextTrimReason::Empty
+                 : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::ToolResult, ContextPriority::High,
+             "toolResults", toolResultBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::References, ContextPriority::Normal,
+             "knowledge_base:formatReferences", refsBlock,
+             chitchat ? ContextTrimReason::Chitchat : ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::SafetyFooter, ContextPriority::Hard,
+             "securityFooter", secFoot,
+             flags_.enableSecurity ? ContextTrimReason::Empty : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::Brevity, ContextPriority::Low,
+             "prompt:brevityInstruction", brevityBlock,
+             flags_.enableBrevityHint ? ContextTrimReason::Empty
+                                      : ContextTrimReason::Disabled);
+    addTrace(ContextSectionKind::History, ContextPriority::Normal,
+             "dialogue_memory:formatChatMl", history, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::UserInput, ContextPriority::Hard,
+             "input_validator:neutralizeChatMl", userBlock, ContextTrimReason::Empty);
+
     // ---- 分区裁剪 ----
     // 无界模块始终裁剪。Persona / 安全 / GameContext 是身份骨架，
     // 模块级 KeepAll，只在整段超 total 时由全局兜底处理。
     // 接近上限时优先砍参考资料和世界书，保留人设和当前输入。
-    auto trimAndCount = [&](std::string* block, int moduleBudget, TrimPolicy policy) {
+    auto trimAndCount = [&](ContextSectionKind kind, std::string* block,
+                            int moduleBudget, TrimPolicy policy) {
         if (block == nullptr) {
             return;
         }
@@ -537,20 +667,32 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         if (before > after) {
             lastTrimmedEntries_ += before - after;
         }
+        recordFinal(kind, *block, ContextTrimReason::ModuleBudget);
     };
-    trimAndCount(&lifeBlock, std::max(40, budget.persona / 2), TrimPolicy::Truncate);
-    trimAndCount(&relationBlock, std::max(40, budget.memory / 4), TrimPolicy::Truncate);
-    trimAndCount(&factBlock, std::max(40, budget.memory / 2), TrimPolicy::Truncate);
-    trimAndCount(&windowBlock, budget.window, TrimPolicy::DropEntries);
-    trimAndCount(&loreBlock, budget.lorebook, TrimPolicy::DropEntries);
-    trimAndCount(&refsBlock, budget.knowledge, TrimPolicy::DropEntries);
+    trimAndCount(ContextSectionKind::LifeMemory, &lifeBlock,
+                 std::max(40, budget.persona / 2), TrimPolicy::Truncate);
+    trimAndCount(ContextSectionKind::Relationship, &relationBlock,
+                 std::max(40, budget.memory / 4), TrimPolicy::Truncate);
+    trimAndCount(ContextSectionKind::Fact, &factBlock,
+                 std::max(40, budget.memory / 2), TrimPolicy::Truncate);
+    trimAndCount(ContextSectionKind::HistorySummary, &windowBlock,
+                 budget.window, TrimPolicy::DropEntries);
+    trimAndCount(ContextSectionKind::Lorebook, &loreBlock,
+                 budget.lorebook, TrimPolicy::DropEntries);
+    trimAndCount(ContextSectionKind::References, &refsBlock,
+                 budget.knowledge, TrimPolicy::DropEntries);
     userBlock = fitToBudget(userBlock, budget.input, TrimPolicy::Truncate);
+    recordFinal(ContextSectionKind::UserInput, userBlock,
+                ContextTrimReason::ModuleBudget);
 
-    const bool hardCap = config_.nCtx >= 1024;
     if (hardCap) {
         history = fitChatMlHistory(history, budget.window);
+        recordFinal(ContextSectionKind::History, history,
+                    ContextTrimReason::ModuleBudget);
         if (estimateTokens(memoryBlock) > budget.memory) {
             memoryBlock = fitToBudget(memoryBlock, budget.memory, TrimPolicy::Truncate);
+            recordFinal(ContextSectionKind::Memory, memoryBlock,
+                        ContextTrimReason::ModuleBudget);
         }
     }
 
@@ -653,6 +795,8 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
                 if (before > after) {
                     lastTrimmedEntries_ += before - after;
                 }
+                recordFinal(ContextSectionKind::Lorebook, loreBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!refsBlock.empty()) {
                 const int before = countNonEmptyLines(refsBlock);
                 refsBlock = shrink(refsBlock, 0.6);
@@ -660,22 +804,38 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
                 if (before > after) {
                     lastTrimmedEntries_ += before - after;
                 }
+                recordFinal(ContextSectionKind::References, refsBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!windowBlock.empty()) {
                 windowBlock = shrink(windowBlock, 0.6);
+                recordFinal(ContextSectionKind::HistorySummary, windowBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!history.empty()) {
                 const int target = std::max(1, static_cast<int>(
                                                    estimateTokens(history) * 0.6));
                 history = fitChatMlHistory(history, target);
+                recordFinal(ContextSectionKind::History, history,
+                            ContextTrimReason::GlobalBudget);
             } else if (!memoryBlock.empty()) {
                 memoryBlock = shrink(memoryBlock, 0.6);
+                recordFinal(ContextSectionKind::Memory, memoryBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!toolResultBlock.empty()) {
                 toolResultBlock = shrink(toolResultBlock, 0.6);
+                recordFinal(ContextSectionKind::ToolResult, toolResultBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!gameBlock.empty()) {
                 gameBlock = shrink(gameBlock, 0.6);
+                recordFinal(ContextSectionKind::GameContext, gameBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (estimateTokens(userBlock) > 1) {
                 userBlock = shrink(userBlock, 0.6);
+                recordFinal(ContextSectionKind::UserInput, userBlock,
+                            ContextTrimReason::GlobalBudget);
             } else if (!personaBlock.empty()) {
                 personaBlock = shrink(personaBlock, 0.8);
+                recordFinal(ContextSectionKind::Persona, personaBlock,
+                            ContextTrimReason::GlobalBudget);
             } else {
                 break;
             }
@@ -685,6 +845,10 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
 
     lastPromptTokens_ = estimateTokens(prompt);
     lastInputTokens_ = estimateTokens(userBlock);
+    trace.promptTokens = lastPromptTokens_;
+    trace.inputTokens = lastInputTokens_;
+    trace.trimmedEntries = lastTrimmedEntries_;
+    lastContextTrace_ = trace;
     std::cerr << "[性能] 本次 Prompt token=" << lastPromptTokens_
               << "，预算=" << lastBudgetTotal_
               << "，裁剪了 " << lastTrimmedEntries_ << " 条。" << std::endl;
@@ -831,6 +995,10 @@ int PromptBuilder::lastBudgetTotal() const {
 
 int PromptBuilder::lastTrimmedEntries() const {
     return lastTrimmedEntries_;
+}
+
+const edai::ContextTrace& PromptBuilder::lastContextTrace() const {
+    return lastContextTrace_;
 }
 
 const LlmConfig& PromptBuilder::config() const {

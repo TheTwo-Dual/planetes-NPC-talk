@@ -1,6 +1,8 @@
 #ifndef EDAI_RELATIONSHIP_BOOK_H
 #define EDAI_RELATIONSHIP_BOOK_H
 
+#include "SchemaVersions.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -9,6 +11,8 @@
 // trust/debt/grudge are the NPC's internal, target-specific account.
 class RelationshipBook {
 public:
+    static constexpr int kSchemaVersion = edai::schema::kRelationshipBook;
+
     struct Relation {
         std::string target;  // player / npc:<role>
         int trust = 0;       // -100..100
