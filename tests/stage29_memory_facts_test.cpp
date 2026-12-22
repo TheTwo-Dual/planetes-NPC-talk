@@ -46,6 +46,12 @@ int main() {
     const std::string dir = "testdata/stage29";
     std::filesystem::create_directories(dir);
 
+    std::cout << "===== 0. Role cannot escape the memory directory =====\n";
+    MemoryFacts traversal("../escape", dir);
+    expectTrue("role_path_sanitized",
+               traversal.filePath().find("/../") == std::string::npos &&
+                   contains(traversal.filePath(), ".._escape"));
+
     std::cout << "===== 1. Rule extraction =====\n";
     std::vector<MemoryFacts::Fact> facts;
     extract("我叫阿澈，碎星剑先放你这。", "放心，我收好了。", &facts);

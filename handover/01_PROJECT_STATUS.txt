@@ -275,15 +275,15 @@ GGUF 转换流程；当前沙箱没有 GPU，未做真实训练验收。
 - C++ 源文件：29 个 .cpp
 - 头文件：31 个 .h
 - include + src 约 16,636 行
-- 测试源文件：48 个 .cpp
-- CTest 用例：49 个
+- 测试源文件：49 个 .cpp
+- CTest 用例：50 个
 - 场景脚本：24 个 .scn
 - 场景目录还包含 3 个场景专用 persona 文件
 
 最近一次验证结果：
 
     ctest --test-dir build_linux --output-on-failure
-    49/49 passed
+    50/50 passed
 
     ./build_linux/scenario_eval --mock \
       --scenario-dir testdata/scenarios

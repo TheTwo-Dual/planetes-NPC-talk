@@ -83,26 +83,26 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 | 项目 | 结果 |
 | --- | --- |
-| CTest（49 个用例，等价执行） | **49 / 49 passed** |
-| ASan + UBSan（49 个用例） | **49 / 49 passed** |
+| CTest（50 个用例，等价执行） | **50 / 50 passed** |
+| ASan + UBSan（50 个用例） | **50 / 50 passed** |
 | 场景 eval（24 个 `.scn`） | **24 / 24 scenarios, 144 / 144 checks passed** |
 | SFT 校验 | **38 rows, bad 0** |
-| 默认构建源码编译警告 | 1 个（`MemoryFacts.cpp` 未使用变量） |
+| 默认构建源码编译警告 | 0 个（`hasItem` 警告已清理） |
 | 真实 GGUF 推理 | **未验收**（当前环境没有做真实模型评测） |
 
 ## 先看这三个风险
 
-1. **模型生成内容仍可能污染 Prompt**
-   用户输入已经做了 ChatML 中和，但模型生成的工具参数和 `state` 值进入
-   Prompt 前的边界还需要再收紧。详见 `03_CODE_REVIEW.md` 的 R-01。
+1. **Prompt 注入边界已收紧，但仍需真实模型验证**
+   工具参数、`state`、外部知识块在进入 Prompt 前统一中和；缓存命中也会重检。
+   回归测试见 `tests/stage34_prompt_injection_test.cpp`。详见 R-01。
 
-2. **记忆文件是“单机文本 + 整文件重写”**
-   没有锁、没有事务、没有原子 rename；多进程或崩溃场景可能损坏。
-   详见 `03_CODE_REVIEW.md` 的 R-02。
+2. **记忆文件已改为原子写，但还没有跨进程锁**
+   临时文件 + `fsync` + `rename` 已覆盖 `MemoryBank`、`MemoryFacts`、
+   `RelationshipBook`、`Persona`、`UserProfile`、`Lorebook` 和缓存。
+   多进程同时写同一角色仍可能互相覆盖。详见 R-02。
 
-3. **缓存文件加载没有长度上限**
-   `cache.dat` 损坏或被替换时，`IntelligentCache::loadFromFile` 可能分配异常大的内存。
-   详见 `03_CODE_REVIEW.md` 的 R-03。
+3. **缓存加载已有上限，但真实模型质量仍未验收**
+   `count/keyLen/valueLen` 都有上限，损坏文件会被拒绝。详见 R-03。
 
 ## 版本与发布
 

@@ -292,7 +292,8 @@ int main() {
             }
         }
 
-        if (flags.enableMemoryBank) {
+        if (flags.enableMemoryBank &&
+            !generator.wouldBlockInput(checked.sanitizedInput)) {
             memoryBank.appendMemory("user", checked.sanitizedInput, emotion);
         }
 
@@ -337,16 +338,20 @@ int main() {
             memory.addUser(checked.sanitizedInput);
             memory.addAssistant(historyReply, plainReply);
         }
-        profile.save();
+        if (!profile.save()) {
+            std::cerr << "[持久化] 用户档案写入失败。\n";
+        }
         if (personaLoaded) {
             if (reply.mode != ResponseGenerator::GenerateMode::TalkRefused) {
                 persona.applyTalkTurn(emotion);
             }
-            persona.saveState(personaStatePath);
+            if (!persona.saveState(personaStatePath)) {
+                std::cerr << "[持久化] 角色状态写入失败。\n";
+            }
         }
     }
-    if (flags.enableCache) {
-        cache.saveToFile();
+    if (flags.enableCache && !cache.saveToFile()) {
+        std::cerr << "[持久化] 对话缓存写入失败。\n";
     }
     return 0;
 }

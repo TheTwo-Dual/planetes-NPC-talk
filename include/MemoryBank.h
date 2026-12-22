@@ -79,6 +79,7 @@ public:
     static constexpr int kHotWindow = 10;
     static constexpr int kHighWeightBonus = 10;
     static constexpr std::size_t kWarmMax = 20;
+    static constexpr std::size_t kColdMax = 100;
     static constexpr double kHighWeight = 0.8;
     static constexpr int kHotTokenBudget = 300;
     static constexpr int kWarmTokenBudget = 150;

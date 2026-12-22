@@ -1,5 +1,7 @@
 #include "Persona.h"
 
+#include "AtomicFile.h"
+
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -118,10 +120,7 @@ bool Persona::save(const std::string& configPath) const {
     if (path.empty()) {
         return false;
     }
-    std::ofstream out(path.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     out << "name=" << name_ << "\n";
     if (!age_.empty()) {
         out << "age=" << age_ << "\n";
@@ -174,9 +173,8 @@ bool Persona::save(const std::string& configPath) const {
     out << "talkWillingness=" << talkWillingness_ << "\n";
     out << "knowledge=" << knowledgePath_ << "\n";
     out << "knowledge_dir=" << knowledgeDir_ << "\n";
-    out << "affection=" << affection_ << "\n";
-    out << "state=" << currentState_ << "\n";
-    return static_cast<bool>(out);
+    // Runtime affection/state belong in the .state file, not the persona config.
+    return edai::atomicWriteFile(path, out.str());
 }
 
 bool Persona::loadState(const std::string& statePath) {
@@ -212,17 +210,14 @@ bool Persona::saveState(const std::string& statePath) const {
     if (statePath.empty()) {
         return false;
     }
-    std::ofstream out(statePath.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     out << "affection=" << affection_ << "\n";
     out << "state=" << currentState_ << "\n";
     out << "talkWillingness=" << talkWillingness_ << "\n";
     if (!mood_.empty()) {
         out << "mood=" << mood_ << "\n";
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(statePath, out.str());
 }
 
 bool Persona::setField(const std::string& field, const std::string& value) {

@@ -1,5 +1,6 @@
 #include "MemoryFacts.h"
 
+#include "AtomicFile.h"
 #include "InputValidator.h"
 #include "Tokenizer.h"
 
@@ -109,7 +110,18 @@ MemoryFacts::MemoryFacts(std::string role, std::string directory)
 }
 
 void MemoryFacts::rebuildFilePath() {
-    filePath_ = directory_ + "/memory_facts_" + sanitizeField(role_) + ".txt";
+    std::string component = sanitizeField(role_);
+    for (std::size_t i = 0; i < component.size(); ++i) {
+        const char c = component[i];
+        if (c == '/' || c == '\\' || c == ':' || c == '?' || c == '*' ||
+            c == '"' || c == '<' || c == '>') {
+            component[i] = '_';
+        }
+    }
+    if (component.empty()) {
+        component = "role";
+    }
+    filePath_ = directory_ + "/memory_facts_" + component + ".txt";
 }
 
 bool MemoryFacts::load() {
@@ -173,10 +185,7 @@ bool MemoryFacts::load() {
 }
 
 bool MemoryFacts::flush() {
-    std::ofstream out(filePath_.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     for (std::size_t i = 0; i < facts_.size(); ++i) {
         const Fact& fact = facts_[i];
         out << sanitizeField(fact.subject) << "|"
@@ -194,7 +203,7 @@ bool MemoryFacts::flush() {
             << sanitizeField(fact.heardFrom) << "|"
             << fact.hops << "\n";
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(filePath_, out.str());
 }
 
 bool MemoryFacts::switchRole(const std::string& role, const std::string& directory) {
@@ -274,6 +283,19 @@ bool MemoryFacts::addOrUpdate(const Fact& input) {
         return flush();
     }
     facts_.push_back(fact);
+    if (facts_.size() > kMaxFacts) {
+        std::size_t victim = 0;
+        for (std::size_t i = 0; i < facts_.size(); ++i) {
+            if (facts_[i].status != "active") {
+                victim = i;
+                break;
+            }
+            if (facts_[i].importance < facts_[victim].importance) {
+                victim = i;
+            }
+        }
+        facts_.erase(facts_.begin() + static_cast<std::ptrdiff_t>(victim));
+    }
     return flush();
 }
 
@@ -568,7 +590,6 @@ bool MemoryFacts::extractFromTurn(const std::string& userInput,
         }
     }
 
-    bool hasItem = false;
     if (!hasStored && containsAny(user, {"给你", "送你", "交给你", "递给你"})) {
         std::string object = extractBefore(user, "给你");
         if (object.empty()) {
@@ -583,7 +604,6 @@ bool MemoryFacts::extractFromTurn(const std::string& userInput,
         object = stripObjectSuffixes(stripObjectPrefixes(object));
         if (!object.empty() && !isTemporalObject(object)) {
             add("player", "item", object, "玩家给了你" + object + "。", "witnessed", 0.95, 0.8);
-            hasItem = true;
         }
     }
 

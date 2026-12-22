@@ -1,5 +1,7 @@
 #include "Lorebook.h"
 
+#include "AtomicFile.h"
+
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -43,15 +45,12 @@ bool Lorebook::saveToFile(const std::string& path) const {
     if (path.empty()) {
         return false;
     }
-    std::ofstream out(path.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     for (std::map<std::string, std::string>::const_iterator it = entries_.begin();
          it != entries_.end(); ++it) {
         out << it->first << "=" << it->second << "\n";
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(path, out.str());
 }
 
 std::vector<Lorebook::Match> Lorebook::match(const std::string& userInput) const {

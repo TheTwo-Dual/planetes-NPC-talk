@@ -10,19 +10,19 @@
 
 当前代码的“主链路”是通的：
 
-- 49 个 CTest 用例全部通过。
-- 49 个用例在 ASan + UBSan 下全部通过。
+- 50 个 CTest 用例全部通过。
+- 50 个用例在 ASan + UBSan 下全部通过。
 - 24 个场景、144 个检查全部通过。
 - SFT 38 行全部通过规范校验。
 
-但这是一份 **Alpha 交接**，不是生产验收。主要风险集中在：
+交接后的硬化已经修复 R-01、R-03、R-04、R-05、R-06、R-07、R-08、R-09，
+并部分修复 R-02 / R-10。剩余主要风险是：
 
-1. 模型生成内容进入 Prompt 的边界还不够严（R-01）。
-2. 记忆持久化不是事务性的，也没有并发保护（R-02）。
-3. 缓存文件加载缺少长度上限（R-03）。
-4. 若干 API 级路径/状态/错误处理问题（R-04 至 R-10）。
+1. 记忆持久化仍没有跨进程锁；原子写只解决“半截文件”，不解决“两个写者互相覆盖”（R-02）。
+2. 部分调试/辅助路径的写入失败仍只打印日志，没有结构化错误码（R-10）。
+3. 真实模型、CI、并发和长跑仍未验收（R-11 至 R-14）。
 
-本次交接 **不修改运行逻辑**；以下问题按优先级列入后续工作。
+这是一份 **Alpha 交接**，不是生产验收。
 
 ## 2. 验证记录
 
@@ -32,8 +32,7 @@
 
 ```text
 g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -fanalyzer -fsyntax-only
-结果：0 errors，1 warning
-warning: src/MemoryFacts.cpp:571: variable 'hasItem' set but not used
+结果：0 errors，0 warnings（硬化后 `hasItem` 警告已清理）
 ```
 
 `src/EnhancedDialogueAI.cpp` 是原始归档代码，**不参与默认构建**：
@@ -51,13 +50,13 @@ CMakeLists.txt: add_library(legacy_extract OBJECT EXCLUDE_FROM_ALL ...)
 中生成的命令逐条执行，结果等价：
 
 ```text
-49 / 49 passed
+50 / 50 passed
 ```
 
-另外用 `build_san` 的 ASan + UBSan 构建执行同样的 49 个用例：
+另外用 `build_san` 的 ASan + UBSan 构建执行同样的 50 个用例：
 
 ```text
-49 / 49 passed
+50 / 50 passed
 ```
 
 ### 2.3 场景与 SFT
@@ -82,16 +81,16 @@ validated 38 rows, bad 0
 
 | 编号 | 级别 | 问题 | 位置 | 状态 |
 | --- | --- | --- | --- | --- |
-| R-01 | Medium-High | 模型生成的工具参数/状态值进入 Prompt 前未统一中和 | `ResponseGenerator` / `PromptBuilder` / `JsonReply` | Open |
-| R-02 | Medium | 记忆文件整文件重写，非原子、无锁、失败可能被忽略 | `MemoryBank` / `MemoryFacts` / `RelationshipBook` | Open |
-| R-03 | Medium | 缓存文件加载对 `count/keyLen/valueLen` 无上限 | `IntelligentCache::loadFromFile` | Open |
-| R-04 | Medium | `MemoryFacts` / `RelationshipBook` 直接构造时 role 未做路径组件清洗 | `MemoryFacts.cpp:111` / `RelationshipBook.cpp:41` | Open |
-| R-05 | Medium | `Persona::save` 会把运行时 affection/state 写回 persona 配置 | `Persona.cpp:170-178` | Open |
-| R-06 | Medium | 安全拦截前已把用户输入写入 MemoryBank | `main.cpp:296` | Open |
-| R-07 | Low-Medium | 缓存检查早于越狱检测 | `ResponseGenerator.cpp:160-192` | Open |
-| R-08 | Low | `hasItem` 设置后未使用，事实抽取可能重复生成 promise | `MemoryFacts.cpp:571-587` | Open |
-| R-09 | Low-Medium | cold 层和事实层没有硬上限，长跑会持续增长 | `MemoryBank` / `MemoryFacts` | Open |
-| R-10 | Low | 多处文件写入返回值被忽略，持久化失败可能静默 | `MemoryBank::persistNewRecord` 等 | Open |
+| R-01 | Medium-High | 模型生成的工具参数/状态值进入 Prompt 前未统一中和 | `ResponseGenerator` / `PromptBuilder` / `JsonReply` | Fixed |
+| R-02 | Medium | 记忆文件整文件重写，非原子、无锁、失败可能被忽略 | `MemoryBank` / `MemoryFacts` / `RelationshipBook` | Partial（原子写已加，跨进程锁未加） |
+| R-03 | Medium | 缓存文件加载对 `count/keyLen/valueLen` 无上限 | `IntelligentCache::loadFromFile` | Fixed |
+| R-04 | Medium | `MemoryFacts` / `RelationshipBook` 直接构造时 role 未做路径组件清洗 | `MemoryFacts.cpp:111` / `RelationshipBook.cpp:41` | Fixed |
+| R-05 | Medium | `Persona::save` 会把运行时 affection/state 写回 persona 配置 | `Persona.cpp:170-178` | Fixed |
+| R-06 | Medium | 安全拦截前已把用户输入写入 MemoryBank | `main.cpp:296` | Fixed |
+| R-07 | Low-Medium | 缓存检查早于越狱检测 | `ResponseGenerator.cpp:160-192` | Fixed |
+| R-08 | Low | `hasItem` 设置后未使用，事实抽取可能重复生成 promise | `MemoryFacts.cpp:571-587` | Fixed |
+| R-09 | Low-Medium | cold 层和事实层没有硬上限，长跑会持续增长 | `MemoryBank` / `MemoryFacts` | Fixed（cold=100，facts=256） |
+| R-10 | Low | 多处文件写入返回值被忽略，持久化失败可能静默 | `MemoryBank::persistNewRecord` 等 | Partial（关键路径已检查/原子写） |
 | R-11 | Low | `legacy_extract` 源文件不可编译，容易误用 | `src/EnhancedDialogueAI.cpp` | Open |
 | R-12 | Low | 真实模型、CI、打包、并发均未验收 | 工程面 | Open |
 | R-13 | Low | CJK token 估算偏保守，可能浪费上下文 | `MemoryBank::estimateTokens` / `Tokenizer` | Open |
@@ -440,13 +439,17 @@ GCC 14 下直接编译会出现：
 
 ## 5. 建议的修复顺序
 
-1. **R-01**：统一 Prompt 安全边界 + 回归测试。
-2. **R-02**：原子写 + 单写者/锁 + 错误上报。
-3. **R-03**：缓存加载上限。
-4. **R-06 / R-07**：安全顺序与记忆污染。
-5. **R-04 / R-05**：API 路径和配置/状态分离。
-6. **R-08 / R-09 / R-10**：清理、上限、可观测性。
-7. **R-11 / R-12 / R-13 / R-14**：归档整理、CI、真实模型验收。
+1. [x] **R-01**：统一 Prompt 安全边界 + 回归测试。
+2. [ ] **R-02**：原子写已完成；仍需单写者/跨进程锁和结构化错误上报。
+3. [x] **R-03**：缓存加载上限。
+4. [x] **R-06 / R-07**：安全顺序与记忆污染。
+5. [x] **R-04 / R-05**：API 路径和配置/状态分离。
+6. [x] **R-08 / R-09**；[ ] **R-10**：清理、上限、可观测性（R-10 仅关键路径）。
+7. [ ] **R-11 / R-12 / R-13 / R-14**：归档整理、CI、真实模型验收。
+
+回归测试：`tests/stage34_prompt_injection_test.cpp` 覆盖 Prompt 边界、工具参数、
+state、缓存重检和 `wouldBlockInput`；`stage6_cache_test` 覆盖损坏缓存上限；
+`stage10/29/30` 覆盖运行时状态分离和路径组件清洗。
 
 ## 6. 审查声明
 

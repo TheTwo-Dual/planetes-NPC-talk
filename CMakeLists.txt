@@ -273,6 +273,9 @@ target_link_libraries(stage32_schedule_gossip_test PRIVATE memory_bank)
 add_executable(stage33_relation_event_test tests/stage33_relation_event_test.cpp)
 target_link_libraries(stage33_relation_event_test PRIVATE memory_bank)
 
+add_executable(stage34_prompt_injection_test tests/stage34_prompt_injection_test.cpp)
+target_link_libraries(stage34_prompt_injection_test PRIVATE response_generator)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -323,10 +326,13 @@ set(EDAI_TEST_TARGETS
     stage31_phase3_memory_test
     stage32_schedule_gossip_test
     stage33_relation_event_test
+    stage34_prompt_injection_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})
         add_test(NAME ${test_name} COMMAND ${test_name})
+        # Tests share testdata/* paths; keep them serial even under ctest -j.
+        set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
     endif()
 endforeach()
 
@@ -338,6 +344,7 @@ if(TARGET scenario_eval)
             --workdir ${CMAKE_BINARY_DIR}/testdata/scenario_eval
             --scenario-dir ${CMAKE_SOURCE_DIR}/testdata/scenarios
     )
+    set_tests_properties(scenario_eval_test PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 # Extracted original sources are kept for later stages.

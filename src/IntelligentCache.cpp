@@ -1,8 +1,19 @@
 #include "IntelligentCache.h"
 
+#include "AtomicFile.h"
+
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
+
+namespace {
+
+const std::size_t kMaxCacheEntriesOnLoad = 4096;
+const std::size_t kMaxCacheKeyBytes = 4096;
+const std::size_t kMaxCacheValueBytes = 4 * 1024 * 1024;
+
+}
 
 IntelligentCache::IntelligentCache(std::size_t maxEntries, const std::string& filePath)
     : maxEntries_(maxEntries),
@@ -63,10 +74,7 @@ bool IntelligentCache::saveToFile() const {
 }
 
 bool IntelligentCache::saveToFile(const std::string& path) const {
-    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     out << "EDAI_CACHE_V1\n";
     out << store_.size() << "\n";
     for (std::list<std::string>::const_reverse_iterator it = lru_.rbegin();
@@ -80,7 +88,7 @@ bool IntelligentCache::saveToFile(const std::string& path) const {
             return false;
         }
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(path, out.str());
 }
 
 bool IntelligentCache::loadFromFile() {
@@ -100,7 +108,7 @@ bool IntelligentCache::loadFromFile(const std::string& path) {
 
     std::size_t count = 0;
     in >> count;
-    if (!in) {
+    if (!in || count > kMaxCacheEntriesOnLoad) {
         return false;
     }
     if (in.get() != '\n' && !in) {
@@ -112,7 +120,7 @@ bool IntelligentCache::loadFromFile(const std::string& path) {
         std::size_t keyLen = 0;
         std::size_t valueLen = 0;
         in >> keyLen;
-        if (!in) {
+        if (!in || keyLen == 0 || keyLen > kMaxCacheKeyBytes) {
             return false;
         }
         if (in.get() != '\n') {
@@ -126,7 +134,7 @@ bool IntelligentCache::loadFromFile(const std::string& path) {
             return false;
         }
         in >> valueLen;
-        if (!in) {
+        if (!in || valueLen == 0 || valueLen > kMaxCacheValueBytes) {
             return false;
         }
         if (in.get() != '\n') {
@@ -220,6 +228,9 @@ bool IntelligentCache::writeRecord(std::ostream& out, const std::string& key,
 }
 
 bool IntelligentCache::readExact(std::istream& in, std::string& out, std::size_t n) {
+    if (n > kMaxCacheValueBytes) {
+        return false;
+    }
     out.assign(n, '\0');
     if (n == 0) {
         return true;

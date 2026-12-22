@@ -390,7 +390,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
         brevityBlock = brevityInstruction();
     }
 
-    const std::string partnerBlock = partnerPromptLine();
+    std::string partnerBlock = partnerPromptLine();
 
     std::string gameBlock;
     if (!gameContext_.empty()) {
@@ -494,6 +494,34 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     }
 
     std::string userBlock = InputValidator::neutralizeChatMl(userInput);
+
+    // Every content block can carry text produced by the model or loaded from
+    // an external data file. Neutralize ChatML markers at the prompt boundary,
+    // not only for raw user input, so tool arguments and state values cannot
+    // break the system/user/assistant structure.
+    auto neutralizeBlock = [](std::string* block) {
+        if (block != nullptr) {
+            *block = InputValidator::neutralizeChatMl(*block);
+        }
+    };
+    neutralizeBlock(&secHead);
+    neutralizeBlock(&personaBlock);
+    neutralizeBlock(&lifeBlock);
+    neutralizeBlock(&jsonBlock);
+    neutralizeBlock(&emoteBlock);
+    neutralizeBlock(&partnerBlock);
+    neutralizeBlock(&gameBlock);
+    neutralizeBlock(&profileBlock);
+    neutralizeBlock(&emotionBlock);
+    neutralizeBlock(&windowBlock);
+    neutralizeBlock(&loreBlock);
+    neutralizeBlock(&relationBlock);
+    neutralizeBlock(&factBlock);
+    neutralizeBlock(&memoryBlock);
+    neutralizeBlock(&toolResultBlock);
+    neutralizeBlock(&refsBlock);
+    neutralizeBlock(&secFoot);
+    neutralizeBlock(&brevityBlock);
 
     // ---- 分区裁剪 ----
     // 无界模块始终裁剪。Persona / 安全 / GameContext 是身份骨架，

@@ -1,5 +1,7 @@
 #include "IntelligentCache.h"
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -17,9 +19,15 @@ void expectTrue(const char* name, bool ok) {
     }
 }
 
+void writeFile(const std::string& path, const std::string& text) {
+    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
 }
 
 int main() {
+    std::filesystem::create_directories("testdata");
     const std::string path = "testdata/stage6_cache.dat";
     IntelligentCache cache(2, path);
     std::ostringstream hits;
@@ -72,6 +80,22 @@ int main() {
     cache.store("", "ignore-empty-key");
     cache.store("空值", "");
     expectTrue("empty_ignored", cache.lookup("空值").hit == false);
+
+    std::cout << "===== Corrupt cache limits =====\n";
+    const std::string badCountPath = "testdata/stage6_cache_bad_count.dat";
+    writeFile(badCountPath, "EDAI_CACHE_V1\n999999999\n");
+    IntelligentCache badCount(100, badCountPath);
+    expectTrue("bad_count_rejected", !badCount.loadFromFile());
+
+    const std::string badKeyPath = "testdata/stage6_cache_bad_key.dat";
+    writeFile(badKeyPath, "EDAI_CACHE_V1\n1\n999999999\n");
+    IntelligentCache badKey(100, badKeyPath);
+    expectTrue("bad_key_length_rejected", !badKey.loadFromFile());
+
+    const std::string badValuePath = "testdata/stage6_cache_bad_value.dat";
+    writeFile(badValuePath, "EDAI_CACHE_V1\n1\n3\nabc\n999999999\n");
+    IntelligentCache badValue(100, badValuePath);
+    expectTrue("bad_value_length_rejected", !badValue.loadFromFile());
 
     if (g_failed != 0) {
         std::cout << "stage6 IntelligentCache: FAIL count=" << g_failed << "\n";

@@ -27,6 +27,8 @@
 /testdata/stage33/
 /testdata/scenario_eval/
 /testdata/stage4_cache.dat
+/testdata/stage6_cache*.dat
+/testdata/stage34_cache.dat
 /testdata/memory_facts_*.txt
 /testdata/relationship_*.txt
 /testdata/schedule_*.txt
@@ -54,3 +56,7 @@
 training/out/
 training/__pycache__/
 *.pyc
+
+# Atomic write temp files
+*.tmp
+*.tmp.*

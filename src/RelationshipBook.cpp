@@ -1,5 +1,6 @@
 #include "RelationshipBook.h"
 
+#include "AtomicFile.h"
 #include "InputValidator.h"
 #include "Tokenizer.h"
 
@@ -39,7 +40,18 @@ RelationshipBook::RelationshipBook(std::string role, std::string directory)
 }
 
 void RelationshipBook::rebuildFilePath() {
-    filePath_ = directory_ + "/relationship_" + sanitizeField(role_) + ".txt";
+    std::string component = sanitizeField(role_);
+    for (std::size_t i = 0; i < component.size(); ++i) {
+        const char c = component[i];
+        if (c == '/' || c == '\\' || c == ':' || c == '?' || c == '*' ||
+            c == '"' || c == '<' || c == '>') {
+            component[i] = '_';
+        }
+    }
+    if (component.empty()) {
+        component = "role";
+    }
+    filePath_ = directory_ + "/relationship_" + component + ".txt";
 }
 
 bool RelationshipBook::load() {
@@ -90,10 +102,7 @@ bool RelationshipBook::load() {
 }
 
 bool RelationshipBook::flush() {
-    std::ofstream out(filePath_.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     for (std::size_t i = 0; i < relations_.size(); ++i) {
         const Relation& relation = relations_[i];
         out << sanitizeField(relation.target) << "|"
@@ -103,7 +112,7 @@ bool RelationshipBook::flush() {
             << relation.lastTurn << "|"
             << sanitizeField(relation.note) << "\n";
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(filePath_, out.str());
 }
 
 bool RelationshipBook::switchRole(const std::string& role,

@@ -109,6 +109,9 @@ public:
     void setGameContextTarget(GameContext* gameContext);
     const GameContext& gameContext() const;
     void setValidator(const InputValidator* validator);
+    // True when the configured hard security filter would reject this input.
+    // The REPL uses it to avoid persisting blocked input into long-term memory.
+    bool wouldBlockInput(const std::string& userInput) const;
     void setPersona(Persona* persona);
     void setWarningStream(std::ostream* stream);
     // Optional stream that records the fixed 10-step pipeline order.

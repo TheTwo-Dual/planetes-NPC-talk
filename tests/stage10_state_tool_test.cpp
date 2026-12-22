@@ -72,13 +72,16 @@ int main() {
     persona.applyUserInput("送你礼物");
     expectTrue("affection_clamped_100", persona.affection() == 100);
 
-    persona.setAffection(50);
-    persona.setCurrentState("空闲");
+    persona.setAffection(95);
+    persona.setCurrentState("战斗中");
     expectTrue("save_persona", persona.save("testdata/persona_mayor_state.txt"));
     Persona reloaded;
     expectTrue("reload_persona", reloaded.loadPersona("testdata/persona_mayor_state.txt"));
-    expectTrue("reloaded_affection", reloaded.affection() == 50);
-    expectTrue("reloaded_state", reloaded.currentState() == "空闲");
+    expectTrue("runtime_affection_not_in_config", reloaded.affection() == 50);
+    expectTrue("runtime_state_not_in_config", reloaded.currentState() == "空闲");
+
+    persona.setAffection(50);
+    persona.setCurrentState("空闲");
 
     PromptBuilder builder;
     builder.setPersona(&persona);

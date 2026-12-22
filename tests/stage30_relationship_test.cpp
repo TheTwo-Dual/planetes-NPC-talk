@@ -53,6 +53,12 @@ int main() {
     const std::string dir = "testdata/stage30";
     std::filesystem::create_directories(dir);
 
+    std::cout << "===== 0. Role cannot escape the relationship directory =====\n";
+    RelationshipBook traversal("../escape", dir);
+    expectTrue("role_path_sanitized",
+               traversal.filePath().find("/../") == std::string::npos &&
+                   contains(traversal.filePath(), ".._escape"));
+
     std::cout << "===== 1. Relationship ledger =====\n";
     RelationshipBook relations("stage30npc", dir);
     relations.clear();

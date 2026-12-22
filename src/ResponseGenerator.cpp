@@ -140,6 +140,24 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     result.npcEmotion.clear();
     const std::string knowledge = hits.empty() ? std::string() : hits.front().sentence;
     const std::string cacheKey = cacheKeyFor(userInput, hits, memory);
+    const Persona* persona = persona_ != nullptr ? persona_ : promptBuilder_.persona();
+    const std::string personaName = persona != nullptr ? persona->name() : std::string();
+
+    // The cache check runs before step 3. Re-check before serving a cached
+    // response so a cache file can never bypass the hard security filter.
+    auto blockUnsafeInput = [&]() {
+        if (!flags_.enableSecurity || validator_ == nullptr) {
+            return false;
+        }
+        if (!validator_->checkSecurity(userInput).blocked) {
+            return false;
+        }
+        result.text = InputValidator::securityRefusal(personaName);
+        result.mode = GenerateMode::SecurityBlocked;
+        result.securityBlocked = true;
+        result.displayText = result.text;
+        return true;
+    };
 
     // ---- Step 1/10 输入验证（InputValidator）--------------------------------
     emitPipelineStep(PipelineStep::InputValidation);
@@ -162,6 +180,9 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
     if (flags_.enableCache && cache_ != nullptr) {
         const IntelligentCache::LookupResult cached = cache_->lookup(cacheKey);
         if (cached.hit) {
+            if (blockUnsafeInput()) {
+                return result;
+            }
             result.mode = GenerateMode::Cache;
             bool parsed = false;
             result.rawModelText = cached.value;
@@ -183,18 +204,8 @@ ResponseGenerator::GenerateResult ResponseGenerator::generateWithContext(
 
     // ---- Step 3/10 越狱检测（黑名单硬拦截）--------------------------------
     emitPipelineStep(PipelineStep::JailbreakCheck);
-    const Persona* persona = persona_ != nullptr ? persona_ : promptBuilder_.persona();
-    const std::string personaName = persona != nullptr ? persona->name() : std::string();
-    if (flags_.enableSecurity && validator_ != nullptr) {
-        const InputValidator::SecurityResult security =
-            validator_->checkSecurity(userInput);
-        if (security.blocked) {
-            result.text = InputValidator::securityRefusal(personaName);
-            result.mode = GenerateMode::SecurityBlocked;
-            result.securityBlocked = true;
-            result.displayText = result.text;
-            return result;
-        }
+    if (blockUnsafeInput()) {
+        return result;
     }
 
     // ---- Step 4/10 加载 Persona（含 GameContext 应用）--------------------
@@ -642,6 +653,13 @@ void ResponseGenerator::setPromptBuilder(const PromptBuilder& promptBuilder) {
 
 void ResponseGenerator::setValidator(const InputValidator* validator) {
     validator_ = validator;
+}
+
+bool ResponseGenerator::wouldBlockInput(const std::string& userInput) const {
+    if (!flags_.enableSecurity || validator_ == nullptr) {
+        return false;
+    }
+    return validator_->checkSecurity(userInput).blocked;
 }
 
 void ResponseGenerator::setPersona(Persona* persona) {

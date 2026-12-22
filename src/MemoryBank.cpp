@@ -1,5 +1,6 @@
 #include "MemoryBank.h"
 
+#include "AtomicFile.h"
 #include "InputValidator.h"
 
 #include <algorithm>
@@ -542,10 +543,7 @@ bool MemoryBank::loadSchedule() {
 }
 
 bool MemoryBank::flushSchedule() const {
-    std::ofstream out(scheduleFilePath().c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     for (std::size_t i = 0; i < schedule_.size(); ++i) {
         const ScheduleEntry& entry = schedule_[i];
         out << entry.dueTurn << "|"
@@ -555,7 +553,7 @@ bool MemoryBank::flushSchedule() const {
             << sanitizeField(entry.location) << "|"
             << sanitizeField(entry.text) << "\n";
     }
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(scheduleFilePath(), out.str());
 }
 
 std::string MemoryBank::scheduleFilePath() const {
@@ -1125,10 +1123,8 @@ void MemoryBank::clear() {
     currentTurn_ = 0;
     lastObservedTurns_.clear();
     ++revision_;
-    std::ofstream out(filePath_.c_str(), std::ios::trunc);
-    std::ofstream hotOut(layerFilePath("hot").c_str(), std::ios::trunc);
-    std::ofstream warmOut(layerFilePath("warm").c_str(), std::ios::trunc);
-    std::ofstream coldOut(layerFilePath("cold").c_str(), std::ios::trunc);
+    rewriteFile();
+    rewriteLayerFiles();
 }
 
 std::string MemoryBank::recordText(std::size_t index) const {
@@ -1396,17 +1392,12 @@ void MemoryBank::rebuildIndex() {
 
 bool MemoryBank::rewriteFile() const {
     closeAppendStream();
-    std::ofstream out(filePath_.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::string content;
     for (std::size_t i = 0; i < records_.size(); ++i) {
-        out << records_[i].text << "\n";
-        if (!out) {
-            return false;
-        }
+        content += records_[i].text;
+        content += "\n";
     }
-    return true;
+    return edai::atomicWriteFile(filePath_, content);
 }
 
 bool MemoryBank::openAppendStream() {
@@ -1438,31 +1429,24 @@ bool MemoryBank::persistNewRecord(const std::string& text, double weight,
     if (importance < 0.0) {
         importance = weight;
     }
-    bool ok = true;
-    if (records_.size() >= kMaxRecords) {
-        indexRecord(storedText);
+    const std::vector<Record> beforeRecords = records_;
+    indexRecord(storedText);
+    if (records_.size() > kMaxRecords) {
         const std::size_t drop = records_.size() - kMaxRecords;
         records_.erase(records_.begin(),
                        records_.begin() + static_cast<std::ptrdiff_t>(drop));
         rebuildIndex();
-        ok = rewriteFile();
-    } else {
-        if (!openAppendStream()) {
-            return false;
-        }
-        appendOut_ << storedText << "\n";
-        appendOut_.flush();
-        if (!appendOut_) {
-            return false;
-        }
-        indexRecord(storedText);
+    }
+    if (!rewriteFile()) {
+        records_ = beforeRecords;
+        rebuildIndex();
+        return false;
     }
     addToHot(storedText, weight, appearanceID, speakerId, eventType, location,
              gameTime, importance);
     compressLayers();
-    rewriteLayerFiles();
     ++revision_;
-    return ok;
+    return rewriteLayerFiles();
 }
 
 void MemoryBank::addToHot(const std::string& text, double weight,
@@ -1523,6 +1507,10 @@ bool MemoryBank::compressLayers() {
         cold.importance = packed.front().importance;
         fillTermFreq(&cold);
         cold_.push_back(cold);
+        if (cold_.size() > kColdMax) {
+            cold_.erase(cold_.begin(),
+                        cold_.end() - static_cast<std::ptrdiff_t>(kColdMax));
+        }
         warm_.erase(warm_.begin(),
                     warm_.begin() + static_cast<std::ptrdiff_t>(overflow));
         changed = true;
@@ -1538,10 +1526,7 @@ bool MemoryBank::rewriteLayerFiles() const {
 
 bool MemoryBank::rewriteLayerFile(const std::string& path,
                                  const std::vector<LayerRecord>& records) const {
-    std::ofstream out(path.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     for (std::size_t i = 0; i < records.size(); ++i) {
         out << "v2|" << formatWeight(records[i].emotionalWeight) << "|"
             << records[i].bornTurn << "|"
@@ -1552,11 +1537,8 @@ bool MemoryBank::rewriteLayerFile(const std::string& path,
             << sanitizeField(records[i].gameTime) << "|"
             << formatWeight(records[i].importance) << "|"
             << sanitizeField(records[i].text) << "\n";
-        if (!out) {
-            return false;
-        }
     }
-    return true;
+    return edai::atomicWriteFile(path, out.str());
 }
 
 bool MemoryBank::loadLayerFile(const std::string& path, std::vector<LayerRecord>* records) {

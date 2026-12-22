@@ -72,11 +72,8 @@ cmake -B build_warn -DEDAI_ENABLE_LLAMA=OFF \
 cmake --build build_warn -j4
 ```
 
-当前源码在该配置下只有 1 个警告：
-
-```text
-src/MemoryFacts.cpp:571: variable 'hasItem' set but not used
-```
+本次硬化修改的源文件在该配置下没有新增警告；构建日志中仍有少量既有测试
+初始化警告和 `LlamaCppEngine` 未使用变量警告。
 
 ### 2.5 Sanitizer 构建
 
@@ -177,7 +174,7 @@ ctest --test-dir build_linux --output-on-failure
 当前交接基线：
 
 ```text
-49 / 49 passed
+50 / 50 passed
 ```
 
 ### 4.2 单测
@@ -233,7 +230,7 @@ ctest --test-dir build_san --output-on-failure
 当前交接基线：
 
 ```text
-49 / 49 passed
+50 / 50 passed
 ```
 
 ## 5. 数据与文件位置

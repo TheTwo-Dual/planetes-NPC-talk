@@ -97,7 +97,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-48 个测试源文件，49 个 CTest 用例（`scenario_eval_test` 是第 49 个）。
+49 个测试源文件，50 个 CTest 用例（`scenario_eval_test` 是第 50 个）。
 
 主要覆盖：
 

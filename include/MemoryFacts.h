@@ -27,6 +27,8 @@ public:
         int hops = 0;           // 0 = direct, 1 = overheard, >1 = retold
     };
 
+    static constexpr std::size_t kMaxFacts = 256;
+
     MemoryFacts(std::string role, std::string directory = ".");
 
     bool load();

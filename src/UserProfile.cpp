@@ -1,5 +1,7 @@
 #include "UserProfile.h"
 
+#include "AtomicFile.h"
+
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -53,13 +55,10 @@ bool UserProfile::load() {
 }
 
 bool UserProfile::save() const {
-    std::ofstream out(filePath_.c_str(), std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
+    std::ostringstream out;
     out << "name=" << displayName_ << "\n";
     out << "interactions=" << interactionCount_ << "\n";
-    return static_cast<bool>(out);
+    return edai::atomicWriteFile(filePath_, out.str());
 }
 
 void UserProfile::setDisplayName(const std::string& name) {
