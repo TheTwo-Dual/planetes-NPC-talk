@@ -5,8 +5,10 @@
 
 > 框架升级 P0（context trace + schema 版本）已在
 > `framework/p0-context-trace` 落地；P1（ContextAssembler + golden prompt +
-> trace 报告 + 文件 schema 头）已在 `framework/p1-context-assembler` 落地，
-> 详见 `08_CHANGELOG.md`。本文件的 P0 是更早的“进游戏”阶段，不是同一套编号。
+> trace 报告 + 文件 schema 头）已在 `framework/p1-context-assembler` 落地；
+> P2（按 ContextPriority 的全局预算裁剪）已在
+> `framework/p2-context-budget` 落地，详见 `08_CHANGELOG.md`。本文件的
+> P0/P1/P2 是更早的“进游戏/可评估/智能上限”阶段，不是同一套编号。
 
 ## P0：让它真正能进游戏
 
