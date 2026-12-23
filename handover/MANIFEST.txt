@@ -2,9 +2,10 @@ Planetes NPC Dialogue Backend — Handover Manifest
 =================================================
 
 Generated: 2026-12-17
-Baseline branch: framework/p2-context-budget
-Baseline commit: 5ecb2f58e4282466ad32acc3e3bd340e1368146a
-Previous P1 commit: 86fc6f0
+Baseline branch: roadmap/p2-hybrid-forgetting
+Baseline commit: 95d46059639d00e775bb3bb301703a6ad9f29b68
+Previous P2 commit: 8f352ea
+Previous P1 commit: ce1ba88
 Previous P0 commit: 6c3f62e
 Hardening release: v0.3.0-hardening
 Version: 0.2.0
@@ -13,23 +14,23 @@ Hardening URL: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.
 Original release: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.2.0
 
 Verification:
-- CTest: 57/57 passed
-- ASan+UBSan: 57/57 passed
+- CTest: 58/58 passed
+- ASan+UBSan: 58/58 passed
 - scenario_eval: 24/24 scenarios, 144/144 checks
 - validate_sft.py: 38 rows, bad 0
 - default-build warnings: 0
 - real GGUF inference: not accepted in this environment
 
 Files:
-983c35af9e3def86791f1aabd27568869464f5e23d660dc13b88da9500a1f6e1  HANDOVER.md
-55ac5ba1f22d00c2272aace6c70ff52398ae6ee0c9dc239ce73730dcd53376d0  handover/01_PROJECT_STATUS.txt
-f9cbd7241265951e0713a45dfb0e2ed0fea0e95f17f2daa3dfe1678610424431  handover/02_ARCHITECTURE.md
-100dccc11e0e14103d9c8f02b696f69f544c6b0e95df892dc89933b10b14b243  handover/03_CODE_REVIEW.md
-cbb5763a7d0518198007a541ac456079e16a018a480100df2dae689427191c30  handover/04_OPERATIONS.md
-ee2acc122482a35a8a758700226965c94d2f5c28ba276cc68d3400730255e024  handover/05_DATA_AND_MEMORY.md
-424addbd74fe952c2fab92da3c16f75a3a0fd5d499b535333396e7e8a69821f0  handover/06_ROADMAP.md
-cb85c2412f6bbfce74150ba3d5b87a9f6c380a678990b7f5cf3719fcf4cf40bc  handover/07_FILE_INDEX.md
-ecd6709ef71191198202fceaf036acaa1f3b716acd42ce02d40b93257ab5f8ac  handover/08_CHANGELOG.md
-f2cb6f3531d15f770062b7de4a57f9598598a089d106e103c7f9315c0c28ae6a  handover/09_HANDOVER_CHECKLIST.md
+45964e6ffb62db1fd244ca4a16678e16514fe3d1d8ee354d87bdca6344f8e209  HANDOVER.md
+be962df36896f92a5baeb53a783b73be33cf0011a8797680570229f1d59ffa3a  handover/01_PROJECT_STATUS.txt
+95d86a339505439f0246c3aee73565c36faf1146c96b9d837156f4b10f09853b  handover/02_ARCHITECTURE.md
+7e5bee36ce668e93259d424fa5eff2aebd684d02b383acf4fbf61ec6c06a3bcd  handover/03_CODE_REVIEW.md
+e0c446a63f39d23e6c6906b04c34cbdac39bd9f12fef82a8b34af41b734f8374  handover/04_OPERATIONS.md
+5ac6a41bfb77fd4f4a18350584a98543e6665fb37f6f7e325d5bccb3a06d4604  handover/05_DATA_AND_MEMORY.md
+de1c2ea3c5039042fc9e2b725605464f21bff2caa6575117b81b7af3cd1bb99f  handover/06_ROADMAP.md
+f201ff50422cd348bbfa68adaab4c518423c01bc99693d49485667d2db6bdd68  handover/07_FILE_INDEX.md
+9adaf41430df098ace52231596a75c1870f51d0c3e384bc762d14176c66a1afa  handover/08_CHANGELOG.md
+706670581fdc8e13328a1b97a797e44a6234d30cea13f24b3fdf3a800536db52  handover/09_HANDOVER_CHECKLIST.md
 Open review findings: R-01 through R-14; see 03_CODE_REVIEW.md.
 Handover archive: planetes-npc-talk-v0.2.0-handover.zip (attached to handover release).
