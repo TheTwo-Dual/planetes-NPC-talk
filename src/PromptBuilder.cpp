@@ -41,6 +41,33 @@ TokenEstimateCache& tokenEstimateCache() {
     return cache;
 }
 
+std::string fitWholeLines(const std::string& text, int budgetTokens) {
+    if (text.empty() || budgetTokens <= 0) {
+        return std::string();
+    }
+    std::vector<std::string> lines;
+    std::string current;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\n') {
+            lines.push_back(current);
+            current.clear();
+        } else {
+            current.push_back(text[i]);
+        }
+    }
+    lines.push_back(current);
+    std::string out;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string candidate =
+            out.empty() ? lines[i] : out + "\n" + lines[i];
+        if (PromptBuilder::estimateTokens(candidate) > budgetTokens) {
+            break;
+        }
+        out = candidate;
+    }
+    return out;
+}
+
 std::string fitChatMlHistory(const std::string& history, int budgetTokens) {
     if (history.empty() || budgetTokens <= 0) {
         return std::string();
@@ -179,27 +206,7 @@ std::string PromptBuilder::fitToBudget(const std::string& text, int budgetTokens
 
     if (policy == TrimPolicy::DropFields || policy == TrimPolicy::DropEntries) {
         // 先砍末尾次要字段/条目：逐行保留能装下的前缀。
-        std::vector<std::string> lines;
-        std::string current;
-        for (std::size_t i = 0; i < text.size(); ++i) {
-            if (text[i] == '\n') {
-                lines.push_back(current);
-                current.clear();
-            } else {
-                current.push_back(text[i]);
-            }
-        }
-        lines.push_back(current);
-
-        std::string out;
-        for (std::size_t i = 0; i < lines.size(); ++i) {
-            const std::string candidate =
-                out.empty() ? lines[i] : out + "\n" + lines[i];
-            if (estimateTokens(candidate) > budgetTokens) {
-                break;
-            }
-            out = candidate;
-        }
+        const std::string out = fitWholeLines(text, budgetTokens);
         if (!out.empty()) {
             return out;
         }
@@ -373,6 +380,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     using edai::ContextPriority;
     using edai::ContextSectionKind;
     using edai::ContextTrimReason;
+    using edai::contextPriorityRank;
 
     // 纯闲聊：无知识命中 + 情绪平静 + 输入不足 8 字。
     // 只保留 Persona / GameContext / 记忆（外加安全守则，属安全红线）。
@@ -763,8 +771,11 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     std::string prompt = assemble();
 
     // ---- 全局兜底：仅在 nCtx>=1024 时强制整段不超过 total ----
+    // 以 ContextPriority 为唯一的裁剪顺序：Low -> Normal -> High -> Hard。
+    // 安全头/尾、JSON 契约、对话对象行不是候选，避免为了省 token 破坏协议。
     if (hardCap) {
-        auto shrink = [](const std::string& text, double factor) {
+        auto shrinkText = [](const std::string& text, double factor,
+                             TrimPolicy policy) {
             const int cur = estimateTokens(text);
             if (cur <= 1) {
                 return text;
@@ -773,63 +784,127 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
             if (target < 1) {
                 target = 1;
             }
-            return fitToBudget(text, target, TrimPolicy::Truncate);
+            if (policy == TrimPolicy::DropEntries) {
+                return fitWholeLines(text, target);
+            }
+            return fitToBudget(text, target, policy);
         };
-        int guard = 0;
-        while (estimateTokens(prompt) > budget.total && guard < 24) {
-            ++guard;
-            if (!loreBlock.empty()) {
-                const int before = countNonEmptyLines(loreBlock);
-                loreBlock = shrink(loreBlock, 0.6);
-                const int after = countNonEmptyLines(loreBlock);
-                if (before > after) {
-                    lastTrimmedEntries_ += before - after;
-                }
-                recordFinal(ContextSectionKind::Lorebook, loreBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!refsBlock.empty()) {
-                const int before = countNonEmptyLines(refsBlock);
-                refsBlock = shrink(refsBlock, 0.6);
-                const int after = countNonEmptyLines(refsBlock);
-                if (before > after) {
-                    lastTrimmedEntries_ += before - after;
-                }
-                recordFinal(ContextSectionKind::References, refsBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!windowBlock.empty()) {
-                windowBlock = shrink(windowBlock, 0.6);
-                recordFinal(ContextSectionKind::HistorySummary, windowBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!history.empty()) {
-                const int target = std::max(1, static_cast<int>(
-                                                   estimateTokens(history) * 0.6));
-                history = fitChatMlHistory(history, target);
-                recordFinal(ContextSectionKind::History, history,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!memoryBlock.empty()) {
-                memoryBlock = shrink(memoryBlock, 0.6);
-                recordFinal(ContextSectionKind::Memory, memoryBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!toolResultBlock.empty()) {
-                toolResultBlock = shrink(toolResultBlock, 0.6);
-                recordFinal(ContextSectionKind::ToolResult, toolResultBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!gameBlock.empty()) {
-                gameBlock = shrink(gameBlock, 0.6);
-                recordFinal(ContextSectionKind::GameContext, gameBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (estimateTokens(userBlock) > 1) {
-                userBlock = shrink(userBlock, 0.6);
-                recordFinal(ContextSectionKind::UserInput, userBlock,
-                            ContextTrimReason::GlobalBudget);
-            } else if (!personaBlock.empty()) {
-                personaBlock = shrink(personaBlock, 0.8);
-                recordFinal(ContextSectionKind::Persona, personaBlock,
-                            ContextTrimReason::GlobalBudget);
+
+        struct TrimEntry {
+            ContextSectionKind kind;
+            ContextPriority priority;
+            std::string* text;
+            double factor;
+            TrimPolicy policy;
+            bool chatMl;
+        };
+
+        std::vector<TrimEntry> entries;
+        auto addTrimEntry = [&](ContextSectionKind kind,
+                                ContextPriority priority, std::string* text,
+                                double factor,
+                                TrimPolicy policy = TrimPolicy::Truncate,
+                                bool chatMl = false) {
+            entries.push_back(
+                TrimEntry{kind, priority, text, factor, policy, chatMl});
+        };
+
+        addTrimEntry(ContextSectionKind::Brevity, ContextPriority::Low,
+                     &brevityBlock, 0.6);
+        addTrimEntry(ContextSectionKind::EmoteInstruction,
+                     ContextPriority::Low, &emoteBlock, 0.6);
+        addTrimEntry(ContextSectionKind::Emotion, ContextPriority::Low,
+                     &emotionBlock, 0.6);
+        addTrimEntry(ContextSectionKind::UserProfile, ContextPriority::Low,
+                     &profileBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::LifeMemory, ContextPriority::Low,
+                     &lifeBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::Lorebook, ContextPriority::Normal,
+                     &loreBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::References, ContextPriority::Normal,
+                     &refsBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::HistorySummary,
+                     ContextPriority::Normal, &windowBlock, 0.6,
+                     TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::History, ContextPriority::Normal,
+                     &history, 0.6, TrimPolicy::Truncate, true);
+        addTrimEntry(ContextSectionKind::Memory, ContextPriority::Normal,
+                     &memoryBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::Relationship,
+                     ContextPriority::Normal, &relationBlock, 0.6,
+                     TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::Fact, ContextPriority::Normal,
+                     &factBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::ToolResult, ContextPriority::High,
+                     &toolResultBlock, 0.6, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::GameContext, ContextPriority::High,
+                     &gameBlock, 0.6);
+        addTrimEntry(ContextSectionKind::Persona, ContextPriority::Hard,
+                     &personaBlock, 0.8, TrimPolicy::DropEntries);
+        addTrimEntry(ContextSectionKind::UserInput, ContextPriority::Hard,
+                     &userBlock, 0.6);
+
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const TrimEntry& left, const TrimEntry& right) {
+                             return contextPriorityRank(left.priority) <
+                                    contextPriorityRank(right.priority);
+                         });
+
+        auto trimEntry = [&](TrimEntry& entry) {
+            if (entry.text == nullptr || entry.text->empty()) {
+                return false;
+            }
+            const std::string before = *entry.text;
+            const int target = std::max(
+                1, static_cast<int>(estimateTokens(before) * entry.factor));
+            if (entry.chatMl) {
+                *entry.text = fitChatMlHistory(before, target);
+            } else if (entry.policy == TrimPolicy::Truncate &&
+                       entry.kind != ContextSectionKind::UserInput &&
+                       target < 8) {
+                // A two-character fragment of a section header costs tokens
+                // without carrying meaning; drop the section instead.
+                entry.text->clear();
             } else {
+                *entry.text = shrinkText(before, entry.factor, entry.policy);
+            }
+            if (*entry.text == before) {
+                return false;
+            }
+            const int beforeLines = countNonEmptyLines(before);
+            const int afterLines = countNonEmptyLines(*entry.text);
+            if (beforeLines > afterLines) {
+                lastTrimmedEntries_ += beforeLines - afterLines;
+            }
+            recordFinal(entry.kind, *entry.text,
+                        ContextTrimReason::GlobalBudget);
+            return true;
+        };
+
+        for (int rank = 0; rank <= 3; ++rank) {
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (estimateTokens(prompt) <= budget.total) {
+                    break;
+                }
+                if (contextPriorityRank(entries[i].priority) != rank) {
+                    continue;
+                }
+                int guard = 0;
+                while (estimateTokens(prompt) > budget.total && guard < 64) {
+                    ++guard;
+                    const std::string before = *entries[i].text;
+                    if (!trimEntry(entries[i])) {
+                        break;
+                    }
+                    prompt = assemble();
+                    if (*entries[i].text == before) {
+                        break;
+                    }
+                }
+            }
+            if (estimateTokens(prompt) <= budget.total) {
                 break;
             }
-            prompt = assemble();
         }
     }
 

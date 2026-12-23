@@ -83,8 +83,8 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 | 项目 | 结果 |
 | --- | --- |
-| CTest（56 个用例） | **56 / 56 passed** |
-| ASan + UBSan（56 个用例） | **56 / 56 passed** |
+| CTest（57 个用例） | **57 / 57 passed** |
+| ASan + UBSan（57 个用例） | **57 / 57 passed** |
 | 场景 eval（24 个 `.scn`） | **24 / 24 scenarios, 144 / 144 checks passed** |
 | SFT 校验 | **38 rows, bad 0** |
 | 默认构建源码编译警告 | 0 个（`-Wall -Wextra -Wpedantic`） |
@@ -113,6 +113,10 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 - `framework/p1-context-assembler` 分支落地 P1：`ContextAssembler` 接管
   ChatML 拼装，增加 golden prompt 回归、`/context` 调试命令、场景报告
   context trace，以及 persona/memory 文件的 schema 头与迁移测试。
+- `framework/p2-context-budget` 分支落地 P2：全局兜底改为按
+  `ContextPriority`（Low -> Normal -> High -> Hard）裁剪；列表整行丢弃，
+  极短片段直接丢弃，`UserInput` 不会被丢弃；新增 `stage41` 回归，
+  并更新 `hard_cap` golden 为预算内版本。
 - PR #1 已合并到 `main`，合并提交 `ad21a21`。
 - 原有 `v0.2.0` release tag 指向 `release/v0.2.0` 的 `98cf3d0`；
   交接版本会以新的 tag/release 指向 `main` 的交接提交，避免移动旧 tag。

@@ -137,6 +137,18 @@ inline const char* contextPriorityName(ContextPriority priority) {
     return "unknown";
 }
 
+// Higher rank means "harder to trim". Global budget fallback consumes the
+// lowest ranks first.
+inline int contextPriorityRank(ContextPriority priority) {
+    switch (priority) {
+        case ContextPriority::Low: return 0;
+        case ContextPriority::Normal: return 1;
+        case ContextPriority::High: return 2;
+        case ContextPriority::Hard: return 3;
+    }
+    return -1;
+}
+
 inline const char* contextTrimReasonName(ContextTrimReason reason) {
     switch (reason) {
         case ContextTrimReason::None: return "none";

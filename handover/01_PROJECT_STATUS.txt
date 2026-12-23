@@ -272,20 +272,20 @@ GGUF 转换流程；当前沙箱没有 GPU，未做真实训练验收。
 六、测试与验证
 --------------
 
-仓库规模（framework/p1-context-assembler）：
+仓库规模（framework/p2-context-budget）：
 
 - C++ 源文件：30 个 .cpp
 - 头文件：36 个 .h
-- include + src 约 17,640 行
-- 测试源文件：55 个 .cpp
-- CTest 用例：56 个
+- include + src 约 17,748 行
+- 测试源文件：56 个 .cpp
+- CTest 用例：57 个
 - 场景脚本：24 个 .scn
 - 场景目录还包含 3 个场景专用 persona 文件
 
 最近一次验证结果：
 
     ctest --test-dir build_p0 --output-on-failure
-    56/56 passed
+    57/57 passed
 
     ./build_linux/scenario_eval --mock \
       --scenario-dir testdata/scenarios

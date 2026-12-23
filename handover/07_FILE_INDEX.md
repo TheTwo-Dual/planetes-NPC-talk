@@ -103,7 +103,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-55 个测试源文件，56 个 CTest 用例（`scenario_eval_test` 是第 56 个）。
+56 个测试源文件，57 个 CTest 用例（`scenario_eval_test` 是第 57 个）。
 
 主要覆盖：
 
@@ -143,6 +143,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 - `stage38_*`：6 份 golden prompt 逐字节回归。
 - `stage39_*`：persona/memory/layer/facts/relationship/schedule 迁移。
 - `stage40_*`：ContextAssembler、trace JSON、`/context`。
+- `stage41_*`：ContextPriority 全局裁剪顺序与预算上限。
 - `scenario_eval_test`：24 个场景 + JSON 报告 `contextTrace` 检查。
 - `17_2_*`、`17_5_*`、`17_6_*`、`24_*`：工具/路由/后处理/状态解析/性能阶段测试。
 

@@ -124,9 +124,9 @@ int main() {
     const edai::ContextTrace& refTrace = refBuilder.lastContextTrace();
     const edai::ContextSectionTrace* refs =
         refTrace.find(edai::ContextSectionKind::References);
-    expectTrue("references_section_present", refs != nullptr && refs->included);
+    expectTrue("references_section_present", refs != nullptr);
     expectTrue("references_was_trimmed",
-               refs != nullptr && refs->truncated());
+               refs != nullptr && (refs->truncated() || !refs->included));
     expectTrue("references_reason",
                refs != nullptr &&
                    refs->trimReason != edai::ContextTrimReason::None);

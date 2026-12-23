@@ -176,7 +176,9 @@ GenerateResult
   knowledge 11%、memory 13%、window 17%、input+generation 25%。
 - 小上下文时 input/generation 对半拆，避免 `nPredict` 吃光输入预算。
 - 历史按完整 ChatML 消息丢弃，不截断半个 assistant JSON。
-- 全局兜底在 `nCtx >= 1024` 时强制整段不超过 `total`。
+- 全局兜底在 `nCtx >= 1024` 时强制整段不超过 `total`；裁剪顺序由
+  `ContextPriority` 决定（Low -> Normal -> High -> Hard）。列表型 section
+  按整行丢弃，极短单行直接丢弃，`UserInput` 始终保留并允许截断。
 
 注意：当前用户输入会做 ChatML 中和；但模型生成的工具参数和 state 值
 进入 Prompt 的边界仍需要加固，见代码审查 R-01。

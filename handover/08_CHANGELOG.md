@@ -1,5 +1,24 @@
 # 变更记录（归档）
 
+## framework/p2-context-budget — 2026-12-17
+
+框架升级 P2：把 `hardCap` 的全局兜底从固定 if/else 顺序改成按
+`ContextPriority` 裁剪，保证预算真正生效，同时优先保留玩家输入。
+
+- `PromptBuilder` 全局兜底按 Low -> Normal -> High -> Hard 逐段裁剪；
+  同级内先处理排在前面的 section。
+- 列表型 section（lore、references、memory、fact、relationship、
+  history summary、persona 字段）按整行丢弃，避免留下半截条目。
+- 单行 section 预算低于 8 token 时直接丢弃，避免出现 `【当…` 这种无意义片段；
+  `UserInput` 例外，始终保留并允许截断。
+- 新增 `include/ContextTrace.h::contextPriorityRank()` 作为优先级排序锚点。
+- 新增 `tests/stage41_priority_budget_test.cpp`：验证优先级顺序、低优先级
+  先被裁剪、用户输入不接收 global trim、Prompt 不超预算。
+- `stage37` 更新为允许 references 被整段丢弃；`hard_cap` golden 更新为
+  预算内版本（Documented P2 behavior change）。
+- 验证：CTest 57/57，ASan/UBSan 57/57，场景 24/24 + 144/144，
+  SFT 38 行 0 bad，默认构建 0 warnings。
+
 ## framework/p1-context-assembler — 2026-12-17
 
 框架升级 P1：把 Prompt 拼装收口到 `ContextAssembler`，并补齐可观测性、

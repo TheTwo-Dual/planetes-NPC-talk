@@ -167,9 +167,15 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   `ContextTrimReason` (`empty`/`disabled`/`chitchat`/`module_budget`/
   `global_budget`). Trace code must never reorder, trim, or render prompt text;
   `stage37_p0_contract_test` checks the trace and `stage38_golden_prompt_test`
-  keeps the bytes unchanged. `ResponseGenerator::lastContextTrace()` forwards
-  its internal builder's trace; `DebugCommands` `/context [json]` and
+  keeps normal-budget bytes unchanged and pins the over-budget `hard_cap`
+  shape. `ResponseGenerator::lastContextTrace()` forwards its internal
+  builder's trace; `DebugCommands` `/context [json]` and
   `scenario_eval --json-report` expose it via `contextTraceToJson()`.
+- On the `hardCap` path, global fallback trims sections by
+  `ContextPriority` rank: Low -> Normal -> High -> Hard. List-like sections drop
+  whole lines, tiny single-line fragments are dropped instead of leaving a
+  two-character header, and `UserInput` is never dropped.
+  `stage41_priority_budget_test` covers the ordering and budget bound.
 - `ContextAssembler` is the single ChatML renderer. `renderSystemBlocks()`
   preserves the old rule that empty conditional blocks are skipped, while
   persona/partner newlines are emitted even when empty. `assemble()` adds the
@@ -239,6 +245,9 @@ future-version rejection.
 
 `stage40_context_assembler_test` covers typed block rendering, the ChatML
 envelope, JSON reminder/few-shot rules, trace text/JSON, and `/context`.
+
+`stage41_priority_budget_test` covers priority ranking, global fallback order,
+dropping low-priority sections before hard user input, and the budget bound.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode and checks the JSON report contains `contextTrace` sections. It covers persona boundaries, memory recall, malformed JSON,

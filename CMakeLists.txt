@@ -297,6 +297,9 @@ target_link_libraries(stage39_schema_migration_test PRIVATE memory_bank persona)
 add_executable(stage40_context_assembler_test tests/stage40_context_assembler_test.cpp)
 target_link_libraries(stage40_context_assembler_test PRIVATE debug_commands llm memory_bank)
 
+add_executable(stage41_priority_budget_test tests/stage41_priority_budget_test.cpp)
+target_link_libraries(stage41_priority_budget_test PRIVATE llm)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -354,6 +357,7 @@ set(EDAI_TEST_TARGETS
     stage38_golden_prompt_test
     stage39_schema_migration_test
     stage40_context_assembler_test
+    stage41_priority_budget_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})
