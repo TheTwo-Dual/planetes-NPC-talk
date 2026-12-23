@@ -263,6 +263,8 @@ envelope, JSON reminder/few-shot rules, trace text/JSON, and `/context`.
 
 `stage41_priority_budget_test` covers priority ranking, global fallback order,
 dropping low-priority sections before hard user input, and the budget bound.
+`stage42_roadmap_p2_test` covers deterministic embeddings, cross-language
+aliases, exact/semantic/hybrid retrieval and importance-aware forgetting.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode and checks the JSON report contains `contextTrace` sections. It covers persona boundaries, memory recall, malformed JSON,
