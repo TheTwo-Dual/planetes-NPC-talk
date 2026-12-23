@@ -18,6 +18,7 @@
 - Mock 引擎（无 GGUF 也能跑）
 - 人设、好感度、对话意愿
 - 知识库、世界书、Prompt 预算
+- 关键词 + 本地向量混合检索、重要性感知的记忆压缩/遗忘
 - 短期对话记忆 + 长期 hot/warm/cold 事件记忆
 - 结构化事实记忆
 - 关系账本（信任/人情债/恩怨）
@@ -30,7 +31,7 @@
 - 真实 Qwen GGUF 的质量/延迟验收
 - HTTP / 游戏引擎接口
 - 多进程并发安全的记忆存储
-- 向量/语义检索
+- 真实神经 embedding / 外部向量库
 - CI、安装包、发行包
 
 一句话：**可以继续集成开发，但不要直接当成生产服务上线。**
@@ -83,8 +84,8 @@ python3 tools/validate_sft.py /tmp/planetes_sft.jsonl
 
 | 项目 | 结果 |
 | --- | --- |
-| CTest（57 个用例） | **57 / 57 passed** |
-| ASan + UBSan（57 个用例） | **57 / 57 passed** |
+| CTest（58 个用例） | **58 / 58 passed** |
+| ASan + UBSan（58 个用例） | **58 / 58 passed** |
 | 场景 eval（24 个 `.scn`） | **24 / 24 scenarios, 144 / 144 checks passed** |
 | SFT 校验 | **38 rows, bad 0** |
 | 默认构建源码编译警告 | 0 个（`-Wall -Wextra -Wpedantic`） |

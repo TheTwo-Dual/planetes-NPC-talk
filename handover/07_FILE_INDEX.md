@@ -34,6 +34,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | `include/SchemaVersions.h` | persona/memory/facts/relationship/schedule/trace 版本与头 |
 | `include/InputValidator.h` | 输入校验、安全、ChatML 中和 |
 | `include/Tokenizer.h` | CJK/ASCII tokenization、UTF-8 拆分 |
+| `include/TextSimilarity.h` | 本地 hash embedding、概念别名、混合打分 |
 | `include/Persona.h` | 人设、好感度、意愿、状态、人生记忆 |
 | `include/DialogueMemory.h` | 短期窗口/摘要 |
 | `include/MemoryBank.h` | 事件层、日程、旁听、传闻、统一入口 |
@@ -73,6 +74,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 | `src/ContextAssembler.cpp` | ChatML 渲染、JSON reminder、few-shot |
 | `src/InputValidator.cpp` | UTF-8 长度、控制字符、ChatML、黑名单 |
 | `src/Tokenizer.cpp` | CJK unigram/bigram、ASCII 词 |
+| `src/TextSimilarity.cpp` | hash n-gram embedding、cosine、keyword/vector 混合 |
 | `src/Persona.cpp` | persona 加载/保存、状态、意愿、格式化 |
 | `src/DialogueMemory.cpp` | 窗口、摘要、ChatML 历史 |
 | `src/MemoryBank.cpp` | 事件层、检索、压缩、日程、传闻 |
@@ -103,7 +105,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-56 个测试源文件，57 个 CTest 用例（`scenario_eval_test` 是第 57 个）。
+57 个测试源文件，58 个 CTest 用例（`scenario_eval_test` 是第 58 个）。
 
 主要覆盖：
 
@@ -144,6 +146,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 - `stage39_*`：persona/memory/layer/facts/relationship/schedule 迁移。
 - `stage40_*`：ContextAssembler、trace JSON、`/context`。
 - `stage41_*`：ContextPriority 全局裁剪顺序与预算上限。
+- `stage42_*`：混合检索、语义召回、重要性遗忘与 cold 容量淘汰。
 - `scenario_eval_test`：24 个场景 + JSON 报告 `contextTrace` 检查。
 - `17_2_*`、`17_5_*`、`17_6_*`、`24_*`：工具/路由/后处理/状态解析/性能阶段测试。
 

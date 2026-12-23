@@ -29,12 +29,16 @@ target_link_libraries(stage1_input_validator_test PRIVATE input_validator)
 add_library(tokenizer STATIC src/Tokenizer.cpp)
 target_include_directories(tokenizer PUBLIC ${CMAKE_SOURCE_DIR}/include)
 
+add_library(text_similarity STATIC src/TextSimilarity.cpp)
+target_include_directories(text_similarity PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(text_similarity PUBLIC tokenizer)
+
 add_executable(stage1_tokenizer_test tests/stage1_tokenizer_test.cpp)
 target_link_libraries(stage1_tokenizer_test PRIVATE tokenizer)
 
 add_library(knowledge_base STATIC src/KnowledgeBase.cpp)
 target_include_directories(knowledge_base PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(knowledge_base PUBLIC tokenizer)
+target_link_libraries(knowledge_base PUBLIC tokenizer text_similarity)
 
 add_executable(stage2_knowledgebase_test tests/stage2_knowledgebase_test.cpp)
 target_link_libraries(stage2_knowledgebase_test PRIVATE knowledge_base)
@@ -66,7 +70,7 @@ target_link_libraries(stage8_lorebook_test PRIVATE lorebook)
 
 add_library(memory_bank STATIC src/MemoryBank.cpp src/MemoryFacts.cpp src/RelationshipBook.cpp)
 target_include_directories(memory_bank PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(memory_bank PUBLIC tokenizer input_validator)
+target_link_libraries(memory_bank PUBLIC tokenizer input_validator text_similarity)
 
 add_executable(stage9_memory_bank_test tests/stage9_memory_bank_test.cpp)
 target_link_libraries(stage9_memory_bank_test PRIVATE memory_bank)
@@ -300,6 +304,9 @@ target_link_libraries(stage40_context_assembler_test PRIVATE debug_commands llm 
 add_executable(stage41_priority_budget_test tests/stage41_priority_budget_test.cpp)
 target_link_libraries(stage41_priority_budget_test PRIVATE llm)
 
+add_executable(stage42_roadmap_p2_test tests/stage42_roadmap_p2_test.cpp)
+target_link_libraries(stage42_roadmap_p2_test PRIVATE knowledge_base memory_bank text_similarity)
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -358,6 +365,7 @@ set(EDAI_TEST_TARGETS
     stage39_schema_migration_test
     stage40_context_assembler_test
     stage41_priority_budget_test
+    stage42_roadmap_p2_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

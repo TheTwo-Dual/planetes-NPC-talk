@@ -1,5 +1,28 @@
 # 变更记录（归档）
 
+## roadmap/p2-hybrid-forgetting — 2026-12-17
+
+路线图 P2-2 + P2-4：同时落地混合检索和记忆压缩/遗忘。
+
+- 新增 `include/TextSimilarity.h` / `src/TextSimilarity.cpp`：无模型、
+  确定性的 hash CJK/ASCII n-gram embedding，加一小张概念别名表；
+  提供 cosine、关键词/向量混合打分和 `matchReason`。
+- `KnowledgeBase::search` 与 `MemoryBank::searchLayer` 从纯关键词候选改为
+  “关键词 + 向量”并集，按 `0.65*keyword + 0.35*cosine` 排序；
+  `Hit.score` 保持原始关键词分，新增 `keywordScore/semanticScore/
+  hybridScore/matchReason`，排序仍可解释。
+- `MemoryBank::search` 在分层排序后叠加 layer/emotional/importance boost；
+  cold 低置信度回退同时识别强关键词和强向量命中。
+- `MemoryBank::ForgettingPolicy`：可配置 cold 容量、低重要性阈值和
+  importance/emotional/recency 权重；低重要性事件跳过 warm 直接淡入 cold；
+  cold 溢出按 retention score 淘汰最低者，并累计 `forgottenCount()`。
+- 新增 `tests/stage42_roadmap_p2_test.cpp`：覆盖 embedding 稳定性、
+  跨语言概念别名、知识库精确/语义/混合命中、记忆语义召回、
+  高重要性保留、低重要性遗忘和 cold 容量淘汰。
+- `DebugCommands /memory compress` 输出累计遗忘数量。
+- 验证：CTest 58/58，ASan/UBSan 58/58，场景 24/24 + 144/144，
+  SFT 38 行 0 bad，`-Wall -Wextra -Wpedantic` 0 warnings。
+
 ## framework/p2-context-budget — 2026-12-17
 
 框架升级 P2：把 `hardCap` 的全局兜底从固定 if/else 顺序改成按

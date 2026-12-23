@@ -170,10 +170,10 @@ EDAI_MODEL_PATH=models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
 ctest --test-dir build_linux --output-on-failure
 ```
 
-当前分支（`framework/p2-context-budget`）：
+当前分支（`roadmap/p2-hybrid-forgetting`）：
 
 ```text
-57 / 57 passed
+58 / 58 passed
 ```
 
 ### 4.2 单测
@@ -184,6 +184,7 @@ ctest --test-dir build_linux --output-on-failure
 ./build_linux/stage30_relationship_test
 ./build_linux/stage32_schedule_gossip_test
 ./build_linux/stage41_priority_budget_test
+./build_linux/stage42_roadmap_p2_test
 ```
 
 ### 4.3 场景 eval
@@ -231,10 +232,10 @@ UBSAN_OPTIONS=halt_on_error=1 \
 ctest --test-dir build_san --output-on-failure
 ```
 
-当前分支（`framework/p2-context-budget`）：
+当前分支（`roadmap/p2-hybrid-forgetting`）：
 
 ```text
-57 / 57 passed
+58 / 58 passed
 ```
 
 ## 5. 数据与文件位置

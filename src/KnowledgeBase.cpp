@@ -1,10 +1,13 @@
 #include "KnowledgeBase.h"
 
+#include "TextSimilarity.h"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <set>
 #include <unordered_map>
 
 namespace fs = std::filesystem;
@@ -177,6 +180,7 @@ std::vector<KnowledgeBase::Hit> KnowledgeBase::search(
 
     invertedLookupCount_ = 0;
     std::unordered_map<int, int> scores;
+    int maxRawScore = 0;
     for (const std::string& token : tokens) {
         ++invertedLookupCount_;
         const auto it = invertedIndex_.find(token);
@@ -189,37 +193,78 @@ std::vector<KnowledgeBase::Hit> KnowledgeBase::search(
             const int tf = (freqIt == sentences_[static_cast<std::size_t>(sentenceId)].termFreq.end())
                                ? 1
                                : freqIt->second;
-            scores[sentenceId] += scaledScore(
+            const int contribution = scaledScore(
                 tf * weight,
                 sentences_[static_cast<std::size_t>(sentenceId)].weightNum,
                 sentences_[static_cast<std::size_t>(sentenceId)].weightDen);
+            scores[sentenceId] += contribution;
+            maxRawScore = std::max(maxRawScore, scores[sentenceId]);
         }
     }
 
-    std::vector<std::pair<int, int>> ranked;
-    ranked.reserve(scores.size());
+    const std::vector<float> queryEmbedding = edai::TextSimilarity::embed(query);
+    std::set<int> candidates;
     for (const auto& entry : scores) {
         if (entry.second > 0) {
-            ranked.push_back({entry.second, entry.first});
+            candidates.insert(entry.first);
         }
     }
+    for (std::size_t i = 0; i < sentences_.size(); ++i) {
+        const double semantic = edai::TextSimilarity::cosine(
+            queryEmbedding, sentences_[i].embedding);
+        if (semantic >= edai::TextSimilarity::kSemanticCandidateThreshold) {
+            candidates.insert(static_cast<int>(i));
+        }
+    }
+    if (candidates.empty()) {
+        return hits;
+    }
+
+    struct RankedHit {
+        int sentenceId;
+        int rawScore;
+        double semantic;
+        edai::HybridTextScore hybrid;
+    };
+    std::vector<RankedHit> ranked;
+    ranked.reserve(candidates.size());
+    for (int sentenceId : candidates) {
+        const auto scoreIt = scores.find(sentenceId);
+        const int raw = scoreIt == scores.end() ? 0 : scoreIt->second;
+        const double semantic = edai::TextSimilarity::cosine(
+            queryEmbedding, sentences_[static_cast<std::size_t>(sentenceId)].embedding);
+        const edai::HybridTextScore hybrid =
+            edai::TextSimilarity::combine(raw, maxRawScore, semantic);
+        if (hybrid.hybrid <= 0.0) {
+            continue;
+        }
+        ranked.push_back({sentenceId, raw, semantic, hybrid});
+    }
     std::sort(ranked.begin(), ranked.end(),
-              [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
-                  if (a.first != b.first) {
-                      return a.first > b.first;
+              [](const RankedHit& a, const RankedHit& b) {
+                  if (a.hybrid.hybrid != b.hybrid.hybrid) {
+                      return a.hybrid.hybrid > b.hybrid.hybrid;
                   }
-                  return a.second < b.second;
+                  if (a.rawScore != b.rawScore) {
+                      return a.rawScore > b.rawScore;
+                  }
+                  return a.sentenceId < b.sentenceId;
               });
 
     const int limit = std::min(topK, static_cast<int>(ranked.size()));
     hits.reserve(static_cast<std::size_t>(limit));
     for (int i = 0; i < limit; ++i) {
         Hit hit;
-        const SentenceRecord& rec = sentences_[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].second)];
+        const SentenceRecord& rec =
+            sentences_[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].sentenceId)];
         hit.sentence = rec.text;
         hit.source = rec.source;
-        hit.score = ranked[static_cast<std::size_t>(i)].first;
+        hit.score = ranked[static_cast<std::size_t>(i)].rawScore;
         hit.layerLabel = rec.layerLabel;
+        hit.keywordScore = ranked[static_cast<std::size_t>(i)].hybrid.keyword;
+        hit.semanticScore = ranked[static_cast<std::size_t>(i)].semantic;
+        hit.hybridScore = ranked[static_cast<std::size_t>(i)].hybrid.hybrid;
+        hit.matchReason = ranked[static_cast<std::size_t>(i)].hybrid.reason;
         hits.push_back(hit);
     }
     cachedQuery_ = query;
@@ -403,6 +448,7 @@ void KnowledgeBase::indexSentence(const std::string& sentence, const std::string
     record.layerLabel = pendingLabel_;
     record.weightNum = pendingWeightNum_;
     record.weightDen = pendingWeightDen_;
+    record.embedding = edai::TextSimilarity::embed(sentence);
     for (const std::string& token : tokens) {
         record.termFreq[token] += 1;
     }

@@ -155,6 +155,19 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   drown out rare phrases. Importance extends retention and contributes to the
   final score. Cold memory may enter the prompt as a low-confidence impression
   when neither hot nor warm has a strong match.
+- `TextSimilarity` provides a deterministic, model-free embedding (hashed CJK
+  unigram/bigram features plus a small concept alias table). `KnowledgeBase`
+  and `MemoryBank` union keyword candidates with vector candidates, then rank
+  by `0.65 * normalized_keyword + 0.35 * cosine`. `Hit.score` stays the raw
+  lexical score; `Hit.keywordScore`, `semanticScore`, `hybridScore` and
+  `matchReason` make the decision auditable. `MemoryBank::search` adds layer,
+  emotional and importance boosts to `hybridScore` after per-layer ranking.
+  `stage42_roadmap_p2_test` covers exact, semantic-only and mixed hits.
+- `MemoryBank::ForgettingPolicy` controls cold capacity, the low-importance
+  threshold and retention weights. Low-importance details skip warm and fade
+  directly to cold; cold overflow evicts the lowest retention score instead of
+  blindly dropping the oldest record. `forgottenCount()`, `coldImportance()` and
+  `coldRetentionScore()` expose the policy for tests and debugging.
 - `ResponseGenerator::setMemoryBank` also wires the same bank into
   `PromptBuilder`. A generator-only bank is not enough: retrieval and writeback
   would work while the prompt stays empty.
@@ -176,6 +189,8 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   whole lines, tiny single-line fragments are dropped instead of leaving a
   two-character header, and `UserInput` is never dropped.
   `stage41_priority_budget_test` covers the ordering and budget bound.
+  `stage42_roadmap_p2_test` covers hybrid retrieval and importance-aware
+  forgetting.
 - `ContextAssembler` is the single ChatML renderer. `renderSystemBlocks()`
   preserves the old rule that empty conditional blocks are skipped, while
   persona/partner newlines are emitted even when empty. `assemble()` adds the

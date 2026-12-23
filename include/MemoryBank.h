@@ -55,6 +55,18 @@ public:
         std::string location;
         std::string gameTime;
         double importance = 0.0;
+        double keywordScore = 0.0;
+        double semanticScore = 0.0;
+        double hybridScore = 0.0;
+        std::string matchReason;
+    };
+
+    struct ForgettingPolicy {
+        std::size_t coldCapacity = kColdMax;
+        double lowImportanceThreshold = 0.10;
+        double importanceWeight = 0.65;
+        double emotionalWeight = 0.20;
+        double recencyWeight = 0.15;
     };
 
     struct ToolCall {
@@ -163,6 +175,11 @@ public:
     PromptInjection buildPromptInjection(const std::string& query,
                                          const InjectionBudget& budget) const;
     bool compress();
+    void setForgettingPolicy(const ForgettingPolicy& policy);
+    const ForgettingPolicy& forgettingPolicy() const;
+    std::size_t forgottenCount() const;
+    double coldImportance(std::size_t index) const;
+    double coldRetentionScore(std::size_t index) const;
     void setEnableLlmSummary(bool enable);
     void setWarmSummarizer(std::function<std::string(const std::string&)> summarizer);
     void setColdSummarizer(std::function<std::string(const std::string&)> summarizer);
@@ -223,6 +240,7 @@ private:
         std::string gameTime;
         double importance;
         std::map<std::string, int> termFreq;
+        std::vector<float> embedding;
     };
 
     std::string role_;
@@ -245,6 +263,8 @@ private:
     std::uint64_t revision_;
     bool persistenceHealthy_;
     bool enableLlmSummary_;
+    ForgettingPolicy forgettingPolicy_;
+    std::size_t forgottenCount_;
     std::function<std::string(const std::string&)> warmSummarizer_;
     std::function<std::string(const std::string&)> coldSummarizer_;
 
@@ -294,6 +314,7 @@ private:
     std::string applyWarmSummary(const std::string& text) const;
     std::string applyColdSummary(const std::vector<LayerRecord>& records) const;
     static int retentionWindow(double weight);
+    double retentionScore(const LayerRecord& record) const;
     static std::string speakerFromText(const std::string& text);
     static std::string joinPrefixed(const std::vector<std::string>& lines, Layer layer);
     static int parseLeadingInt(const std::string& text, bool* ok);

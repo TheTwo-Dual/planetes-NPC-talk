@@ -91,6 +91,7 @@ GenerateResult
 | --- | --- |
 | `InputValidator` | UTF-8 字符长度、控制字符、ChatML 中和、越狱黑名单 |
 | `Tokenizer` | CJK 单字/二元组、ASCII 词、UTF-8 拆分 |
+| `TextSimilarity` | 无模型 hash n-gram embedding、概念别名、关键词/向量混合打分 |
 | `PromptBuilder` | 分区预算、模块裁剪、记忆/事实/关系注入 |
 | `ContextAssembler` | typed block -> ChatML 包络、JSON reminder、首轮 few-shot |
 | `ContextTrace` | 分段记录 token、来源、优先级、裁剪原因；文本/JSON 输出 |
@@ -204,9 +205,16 @@ GenerateResult
   - hot：最近事件，按 retention window 保留。
   - warm：hot 过期后的摘要，最多 20 条。
   - cold：warm 溢出后的压缩印象。
-- 检索：hot/warm/cold 一起排序；IDF 降低常见词权重；layer boost、
-  emotionalWeight、importance 参与得分。
+- 检索：hot/warm/cold 一起排序；IDF 降低常见词权重；关键词候选与
+  `TextSimilarity` 向量候选取并集，按 `0.65*keyword + 0.35*cosine`
+  混合排序；layer boost、emotionalWeight、importance 在分层后参与得分。
+- `Hit.matchReason` 记录 `keyword/vector/keyword+vector` 和两项分值，
+  `score` 仍是原始关键词分，`hybridScore` 是最终排序分。
 - 冷记忆在 hot/warm 没有强命中时可以低置信度回退。
+- `ForgettingPolicy` 控制 cold 容量、低重要性阈值和保留权重；低重要性事件
+  跳过 warm 直接淡入 cold，cold 溢出时按 importance + emotionalWeight +
+  recency 的 retention score 淘汰最低者，而不是简单删除最旧记录。
+  `forgottenCount()` 暴露累计遗忘数量。
 - 文件是行式文本，v2 格式；兼容旧的 `weight|turn|appearance|speaker|text`。
 
 ### 5.3 事实记忆

@@ -143,9 +143,13 @@ v2|weight|turn|appearanceID|speakerId|eventType|location|gameTime|importance|tex
 
 - hot：最近事件；按 `retentionWindow(max(weight, importance))` 保留。
 - warm：hot 过期后的摘要；最多 20 条。
-- cold：warm 溢出后的压缩印象；当前没有硬上限（见 R-09）。
-- 检索时三层一起排序，使用 IDF、layer boost、emotionalWeight、importance。
+- cold：warm 溢出后的压缩印象；默认上限由 `ForgettingPolicy::coldCapacity`
+  控制（`kColdMax`），溢出时按 importance/emotional/recency 的 retention
+  score 淘汰最低者。低重要性事件可以跳过 warm 直接进入 cold。
+- 检索时三层一起排序，使用关键词 + 本地向量混合分、layer boost、
+  emotionalWeight、importance；`Hit.matchReason` 保留命中理由。
 - cold 可以在没有强 hot/warm 命中时作为低置信度印象进入 Prompt。
+- `forgottenCount()` 是进程内累计值，不写入记忆文件；重启后从 0 开始。
 
 ## 5. 事实记忆
 

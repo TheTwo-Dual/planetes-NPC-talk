@@ -21,6 +21,10 @@ public:
         std::string source;
         int score;
         std::string layerLabel;
+        double keywordScore = 0.0;
+        double semanticScore = 0.0;
+        double hybridScore = 0.0;
+        std::string matchReason{};
 
         std::string displayText() const;
     };
@@ -51,6 +55,7 @@ private:
         std::string text;
         std::string source;
         std::unordered_map<std::string, int> termFreq;
+        std::vector<float> embedding;
         Layer layer;
         std::string layerLabel;
         int weightNum;

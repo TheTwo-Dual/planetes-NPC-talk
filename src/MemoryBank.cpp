@@ -2,6 +2,7 @@
 
 #include "AtomicFile.h"
 #include "InputValidator.h"
+#include "TextSimilarity.h"
 
 #include <algorithm>
 #include <cctype>
@@ -71,7 +72,8 @@ MemoryBank::MemoryBank(const std::string& role, const std::string& directory)
       currentTurn_(0),
       revision_(0),
       persistenceHealthy_(true),
-      enableLlmSummary_(false) {
+      enableLlmSummary_(false),
+      forgottenCount_(0) {
     if (role_.empty()) {
         throw std::invalid_argument("MemoryBank role must not be empty");
     }
@@ -96,6 +98,7 @@ bool MemoryBank::load() {
     loadSchedule();
     currentTurn_ = 0;
     lastObservedTurns_.clear();
+    forgottenCount_ = 0;
     ++revision_;
     std::ifstream in(filePath_.c_str());
     if (in.is_open()) {
@@ -704,12 +707,16 @@ std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int to
     const int perLayer = std::max(topK * 2, topK);
     auto collect = [&](const std::vector<LayerRecord>& records, Layer layer) {
         const std::vector<Hit> layerHits = searchLayer(records, query, perLayer, layer);
-        const int layerBoost = layer == Layer::Hot ? 30 : (layer == Layer::Warm ? 15 : 0);
+        const double layerBoost =
+            layer == Layer::Hot ? 15.0 : (layer == Layer::Warm ? 7.5 : 0.0);
         for (std::size_t i = 0; i < layerHits.size(); ++i) {
             Hit hit = layerHits[i];
-            hit.score = hit.score * 10 + layerBoost +
-                        static_cast<int>(hit.emotionalWeight * 5.0) +
-                        static_cast<int>(hit.importance * 5.0);
+            hit.hybridScore = hit.hybridScore * 100.0 + layerBoost +
+                              hit.emotionalWeight * 5.0 +
+                              hit.importance * 5.0;
+            if (!hit.matchReason.empty()) {
+                hit.matchReason += "; layer=" + layerLabel(layer);
+            }
             hits.push_back(hit);
         }
     };
@@ -719,6 +726,9 @@ std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int to
 
     if (!hits.empty()) {
         std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+            if (a.hybridScore != b.hybridScore) {
+                return a.hybridScore > b.hybridScore;
+            }
             if (a.score != b.score) {
                 return a.score > b.score;
             }
@@ -783,6 +793,9 @@ std::vector<MemoryBank::Hit> MemoryBank::search(const std::string& query, int to
             hit.layer = Layer::Hot;
             hit.layerLabel = layerLabel(Layer::Hot);
             hit.emotionalWeight = 0.2;
+            hit.hybridScore = static_cast<double>(hit.score);
+            hit.keywordScore = static_cast<double>(hit.score);
+            hit.matchReason = "legacy-keyword";
             hits.push_back(hit);
         }
     }
@@ -887,6 +900,43 @@ bool MemoryBank::compress() {
     return changed;
 }
 
+void MemoryBank::setForgettingPolicy(const ForgettingPolicy& policy) {
+    forgettingPolicy_ = policy;
+    if (forgettingPolicy_.coldCapacity == 0) {
+        forgettingPolicy_.coldCapacity = 1;
+    }
+    forgettingPolicy_.lowImportanceThreshold =
+        std::max(0.0, std::min(1.0, forgettingPolicy_.lowImportanceThreshold));
+    forgettingPolicy_.importanceWeight =
+        std::max(0.0, forgettingPolicy_.importanceWeight);
+    forgettingPolicy_.emotionalWeight =
+        std::max(0.0, forgettingPolicy_.emotionalWeight);
+    forgettingPolicy_.recencyWeight =
+        std::max(0.0, forgettingPolicy_.recencyWeight);
+}
+
+const MemoryBank::ForgettingPolicy& MemoryBank::forgettingPolicy() const {
+    return forgettingPolicy_;
+}
+
+std::size_t MemoryBank::forgottenCount() const {
+    return forgottenCount_;
+}
+
+double MemoryBank::coldImportance(std::size_t index) const {
+    if (index >= cold_.size()) {
+        return 0.0;
+    }
+    return cold_[index].importance;
+}
+
+double MemoryBank::coldRetentionScore(std::size_t index) const {
+    if (index >= cold_.size()) {
+        return 0.0;
+    }
+    return retentionScore(cold_[index]);
+}
+
 void MemoryBank::setEnableLlmSummary(bool enable) {
     enableLlmSummary_ = enable;
 }
@@ -954,11 +1004,18 @@ MemoryBank::PromptInjection MemoryBank::buildPromptInjection(
     }
 
     // Cold memory is normally explicit (search_memory tool), but when neither
-    // hot nor warm has a strong lexical match, let the strongest cold memory
-    // surface as a low-confidence impression instead of losing it forever.
+    // hot nor warm has a strong lexical or vector match, let the strongest cold
+    // memory surface as a low-confidence impression instead of losing it forever.
     const int kStrongMatchScore = 2;
-    const bool weakHot = hotHits.empty() || hotHits[0].score < kStrongMatchScore;
-    const bool weakWarm = warmHits.empty() || warmHits[0].score < kStrongMatchScore;
+    const double kStrongSemanticScore = 0.45;
+    const bool weakHot =
+        hotHits.empty() ||
+        (hotHits[0].score < kStrongMatchScore &&
+         hotHits[0].semanticScore < kStrongSemanticScore);
+    const bool weakWarm =
+        warmHits.empty() ||
+        (warmHits[0].score < kStrongMatchScore &&
+         warmHits[0].semanticScore < kStrongSemanticScore);
     bool includeCold = budget.includeCold;
     if (!includeCold && !query.empty() && weakHot && weakWarm) {
         includeCold = true;
@@ -1172,6 +1229,7 @@ void MemoryBank::clear() {
     flushSchedule();
     currentTurn_ = 0;
     lastObservedTurns_.clear();
+    forgottenCount_ = 0;
     ++revision_;
     rewriteFile();
     rewriteLayerFiles();
@@ -1535,6 +1593,16 @@ bool MemoryBank::compressLayers() {
             keptHot.push_back(rec);
             continue;
         }
+        if (rec.importance < forgettingPolicy_.lowImportanceThreshold) {
+            LayerRecord cold = rec;
+            const std::vector<LayerRecord> single(1, rec);
+            cold.text = sanitizeField(applyColdSummary(single));
+            cold.eventType = "summary";
+            fillTermFreq(&cold);
+            cold_.push_back(cold);
+            changed = true;
+            continue;
+        }
         LayerRecord warm = rec;
         warm.text = sanitizeField(applyWarmSummary(rec.text));
         fillTermFreq(&warm);
@@ -1558,14 +1626,49 @@ bool MemoryBank::compressLayers() {
         cold.location = packed.front().location;
         cold.gameTime = packed.front().gameTime;
         cold.importance = packed.front().importance;
+        for (const LayerRecord& record : packed) {
+            cold.emotionalWeight = std::max(cold.emotionalWeight, record.emotionalWeight);
+            cold.importance = std::max(cold.importance, record.importance);
+            cold.bornTurn = std::min(cold.bornTurn, record.bornTurn);
+        }
         fillTermFreq(&cold);
         cold_.push_back(cold);
-        if (cold_.size() > kColdMax) {
-            cold_.erase(cold_.begin(),
-                        cold_.end() - static_cast<std::ptrdiff_t>(kColdMax));
-        }
         warm_.erase(warm_.begin(),
                     warm_.begin() + static_cast<std::ptrdiff_t>(overflow));
+        changed = true;
+    }
+
+    const std::size_t coldCapacity =
+        forgettingPolicy_.coldCapacity > 0 ? forgettingPolicy_.coldCapacity : kColdMax;
+    if (cold_.size() > coldCapacity) {
+        const std::size_t overflow = cold_.size() - coldCapacity;
+        std::vector<std::size_t> order(cold_.size());
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            order[i] = i;
+        }
+        std::sort(order.begin(), order.end(),
+                  [this](std::size_t a, std::size_t b) {
+                      const double left = retentionScore(cold_[a]);
+                      const double right = retentionScore(cold_[b]);
+                      if (left != right) {
+                          return left < right;
+                      }
+                      if (cold_[a].bornTurn != cold_[b].bornTurn) {
+                          return cold_[a].bornTurn < cold_[b].bornTurn;
+                      }
+                      return cold_[a].text < cold_[b].text;
+                  });
+        std::set<std::size_t> dropped(order.begin(),
+                                      order.begin() + static_cast<std::ptrdiff_t>(overflow));
+        std::vector<LayerRecord> keptCold;
+        keptCold.reserve(coldCapacity);
+        for (std::size_t i = 0; i < cold_.size(); ++i) {
+            if (dropped.count(i) == 0) {
+                keptCold.push_back(cold_[i]);
+            }
+        }
+        cold_.swap(keptCold);
+        forgottenCount_ += overflow;
         changed = true;
     }
     return changed;
@@ -1711,6 +1814,7 @@ void MemoryBank::rebuildLayersFromRecords() {
     warm_.clear();
     cold_.clear();
     currentTurn_ = 0;
+    forgottenCount_ = 0;
     for (std::size_t i = 0; i < records_.size(); ++i) {
         addToHot(records_[i].text, 0.2, currentAppearance_, speakerFromText(records_[i].text));
         compressLayers();
@@ -1726,6 +1830,7 @@ void MemoryBank::fillTermFreq(LayerRecord* record) const {
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         record->termFreq[tokens[i]] += 1;
     }
+    record->embedding = edai::TextSimilarity::embed(record->text);
 }
 
 std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerRecord>& records,
@@ -1751,7 +1856,8 @@ std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerReco
         }
     }
 
-    std::map<int, int> scores;
+    std::map<int, int> lexicalScores;
+    int maxRawScore = 0;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         // Common tokens such as a lone "剑" should not outweigh a rare phrase
         // like "碎星剑" just because every training note contains them.
@@ -1765,31 +1871,66 @@ std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerReco
             if (freqIt == records[j].termFreq.end()) {
                 continue;
             }
-            scores[static_cast<int>(j)] += freqIt->second * weight;
+            const int recordId = static_cast<int>(j);
+            lexicalScores[recordId] += freqIt->second * weight;
+            maxRawScore = std::max(maxRawScore, lexicalScores[recordId]);
         }
     }
-    std::vector<std::pair<int, int> > ranked;
-    for (std::map<int, int>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
-        if (it->second > 0) {
-            ranked.push_back(std::make_pair(it->second, it->first));
+
+    const std::vector<float> queryEmbedding = edai::TextSimilarity::embed(query);
+    std::set<int> candidates;
+    for (const auto& entry : lexicalScores) {
+        if (entry.second > 0) {
+            candidates.insert(entry.first);
         }
+    }
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const double semantic =
+            edai::TextSimilarity::cosine(queryEmbedding, records[i].embedding);
+        if (semantic >= edai::TextSimilarity::kSemanticCandidateThreshold) {
+            candidates.insert(static_cast<int>(i));
+        }
+    }
+
+    struct RankedHit {
+        int recordId;
+        int rawScore;
+        double semantic;
+        edai::HybridTextScore hybrid;
+    };
+    std::vector<RankedHit> ranked;
+    ranked.reserve(candidates.size());
+    for (int recordId : candidates) {
+        const auto scoreIt = lexicalScores.find(recordId);
+        const int raw = scoreIt == lexicalScores.end() ? 0 : scoreIt->second;
+        const double semantic = edai::TextSimilarity::cosine(
+            queryEmbedding, records[static_cast<std::size_t>(recordId)].embedding);
+        const edai::HybridTextScore hybrid =
+            edai::TextSimilarity::combine(raw, maxRawScore, semantic);
+        if (hybrid.hybrid <= 0.0) {
+            continue;
+        }
+        ranked.push_back({recordId, raw, semantic, hybrid});
     }
     std::sort(ranked.begin(), ranked.end(),
-              [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
-                  if (a.first != b.first) {
-                      return a.first > b.first;
+              [](const RankedHit& a, const RankedHit& b) {
+                  if (a.hybrid.hybrid != b.hybrid.hybrid) {
+                      return a.hybrid.hybrid > b.hybrid.hybrid;
                   }
-                  return a.second < b.second;
+                  if (a.rawScore != b.rawScore) {
+                      return a.rawScore > b.rawScore;
+                  }
+                  return a.recordId < b.recordId;
               });
     const int limit = std::min(topK, static_cast<int>(ranked.size()));
     hits.reserve(static_cast<std::size_t>(limit));
     for (int i = 0; i < limit; ++i) {
         Hit hit;
         const LayerRecord& rec =
-            records[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].second)];
+            records[static_cast<std::size_t>(ranked[static_cast<std::size_t>(i)].recordId)];
         hit.text = rec.text;
         hit.role = role_;
-        hit.score = ranked[static_cast<std::size_t>(i)].first;
+        hit.score = ranked[static_cast<std::size_t>(i)].rawScore;
         hit.layer = layer;
         hit.layerLabel = layerLabel(layer);
         hit.emotionalWeight = rec.emotionalWeight;
@@ -1799,6 +1940,10 @@ std::vector<MemoryBank::Hit> MemoryBank::searchLayer(const std::vector<LayerReco
         hit.location = rec.location;
         hit.gameTime = rec.gameTime;
         hit.importance = rec.importance;
+        hit.keywordScore = ranked[static_cast<std::size_t>(i)].hybrid.keyword;
+        hit.semanticScore = ranked[static_cast<std::size_t>(i)].semantic;
+        hit.hybridScore = ranked[static_cast<std::size_t>(i)].hybrid.hybrid;
+        hit.matchReason = ranked[static_cast<std::size_t>(i)].hybrid.reason;
         hits.push_back(hit);
     }
     return hits;
@@ -1983,6 +2128,16 @@ int MemoryBank::retentionWindow(double weight) {
         window += kHighWeightBonus;
     }
     return window;
+}
+
+double MemoryBank::retentionScore(const LayerRecord& record) const {
+    const int age = std::max(0, currentTurn_ - record.bornTurn);
+    const double recency = 1.0 / (1.0 + static_cast<double>(age) / 20.0);
+    const double score =
+        record.importance * forgettingPolicy_.importanceWeight +
+        record.emotionalWeight * forgettingPolicy_.emotionalWeight +
+        recency * forgettingPolicy_.recencyWeight;
+    return std::max(0.0, std::min(1.0, score));
 }
 
 std::string MemoryBank::speakerFromText(const std::string& text) {

@@ -550,7 +550,8 @@ std::string DebugCommands::cmdMemoryCompress() {
     oss << (changed ? "已压缩记忆分层" : "记忆分层无需压缩")
         << " 热=" << ctx_.memoryBank->hotSize()
         << " 温=" << ctx_.memoryBank->warmSize()
-        << " 冷=" << ctx_.memoryBank->coldSize();
+        << " 冷=" << ctx_.memoryBank->coldSize()
+        << " 已遗忘=" << ctx_.memoryBank->forgottenCount();
     return oss.str();
 }
 

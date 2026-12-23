@@ -7,8 +7,10 @@
 > `framework/p0-context-trace` 落地；P1（ContextAssembler + golden prompt +
 > trace 报告 + 文件 schema 头）已在 `framework/p1-context-assembler` 落地；
 > P2（按 ContextPriority 的全局预算裁剪）已在
-> `framework/p2-context-budget` 落地，详见 `08_CHANGELOG.md`。本文件的
-> P0/P1/P2 是更早的“进游戏/可评估/智能上限”阶段，不是同一套编号。
+> `framework/p2-context-budget` 落地；路线图 P2-2 混合检索和 P2-4
+> 记忆压缩/遗忘已在 `roadmap/p2-hybrid-forgetting` 落地，详见
+> `08_CHANGELOG.md`。本文件的 P0/P1/P2 是更早的“进游戏/可评估/智能上限”
+> 阶段，不是同一套编号。
 
 ## P0：让它真正能进游戏
 
@@ -127,9 +129,13 @@ Linux Debug + Release
 
 ### P2-2 混合检索
 
+状态：已完成（`roadmap/p2-hybrid-forgetting`）。
+
 - 保留现有 IDF/关键词检索。
-- 增加 embedding/向量召回。
-- 混合排序，冷记忆仍有低置信度回退。
+- 增加 `TextSimilarity` 本地 hash n-gram embedding + 概念别名；不需要模型。
+- 关键词候选与向量候选取并集，混合排序，保留 `matchReason` 可解释字段。
+- 冷记忆仍有低置信度回退。
+- 后续可选：替换为真实 embedding 模型或外部向量库。
 
 验收：
 
@@ -150,10 +156,12 @@ Linux Debug + Release
 
 ### P2-4 记忆压缩/遗忘策略
 
+状态：已完成（`roadmap/p2-hybrid-forgetting`）。
+
 - 重要事件保留更久。
-- 低重要性事实可归档/遗忘。
-- 传闻有衰减和来源。
-- 允许游戏剧情触发“记错/改口”。
+- 低重要性事实可归档/遗忘：`ForgettingPolicy` 控制阈值、容量和权重。
+- cold 溢出按 retention score 淘汰，低价值事件优先被遗忘。
+- 传闻有衰减和来源；允许游戏剧情触发“记错/改口”（既有能力）。
 
 验收：
 

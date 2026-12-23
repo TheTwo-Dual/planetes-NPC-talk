@@ -9,7 +9,8 @@
 > prompt、trace JSON、文件 schema 头与迁移测试。
 > P2 后续（`framework/p2-context-budget`）：全局兜底按 ContextPriority
 > 裁剪，新增 `stage41_priority_budget_test`，`hard_cap` golden 更新为
-> 预算内版本。CTest/ASan 均为 57/57。下文 52 个用例是硬化基线的审查记录，
+> 预算内版本。当前 `roadmap/p2-hybrid-forgetting` 的 CTest/ASan 均为
+> 58/58。下文 52 个用例是硬化基线的审查记录，
 > 保留作为历史对照。
 
 ## 1. 结论
