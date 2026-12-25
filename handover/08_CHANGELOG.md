@@ -20,6 +20,8 @@
   跨语言概念别名、知识库精确/语义/混合命中、记忆语义召回、
   高重要性保留、低重要性遗忘和 cold 容量淘汰。
 - `DebugCommands /memory compress` 输出累计遗忘数量。
+- `scenario_eval` 的失败详情改为按 UTF-8 边界截断，避免真实模型的长
+  Prompt 在 JSON 报告中产生非法字节。
 - 验证：CTest 58/58，ASan/UBSan 58/58，场景 24/24 + 144/144，
   SFT 38 行 0 bad，`-Wall -Wextra -Wpedantic` 0 warnings。
 

@@ -40,7 +40,11 @@ std::string shorten(const std::string& text, std::size_t maxChars = 120) {
     if (text.size() <= maxChars) {
         return text;
     }
-    return text.substr(0, maxChars) + "...";
+    std::size_t cut = maxChars;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0U) == 0x80U) {
+        --cut;
+    }
+    return text.substr(0, cut) + "...";
 }
 
 std::string resolvedPath(const std::filesystem::path& base, const std::string& path) {

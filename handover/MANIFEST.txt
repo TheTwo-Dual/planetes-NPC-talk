@@ -30,7 +30,7 @@ e0c446a63f39d23e6c6906b04c34cbdac39bd9f12fef82a8b34af41b734f8374  handover/04_OP
 5ac6a41bfb77fd4f4a18350584a98543e6665fb37f6f7e325d5bccb3a06d4604  handover/05_DATA_AND_MEMORY.md
 de1c2ea3c5039042fc9e2b725605464f21bff2caa6575117b81b7af3cd1bb99f  handover/06_ROADMAP.md
 f201ff50422cd348bbfa68adaab4c518423c01bc99693d49485667d2db6bdd68  handover/07_FILE_INDEX.md
-9adaf41430df098ace52231596a75c1870f51d0c3e384bc762d14176c66a1afa  handover/08_CHANGELOG.md
+4876359d27b68fb02f4c282336b8097b956c61eb170c3cdc7bf9794b64db5283  handover/08_CHANGELOG.md
 706670581fdc8e13328a1b97a797e44a6234d30cea13f24b3fdf3a800536db52  handover/09_HANDOVER_CHECKLIST.md
 Open review findings: R-01 through R-14; see 03_CODE_REVIEW.md.
 Handover archive: planetes-npc-talk-v0.2.0-handover.zip (attached to handover release).
