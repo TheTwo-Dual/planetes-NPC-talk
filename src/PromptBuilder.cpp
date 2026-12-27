@@ -394,8 +394,10 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     }
 
     std::string personaBlock;
+    std::string personaStateBlock;
     if (persona != nullptr && persona->loaded()) {
-        personaBlock = persona->formatStructuredPrompt();
+        personaBlock = persona->formatStablePrompt();
+        personaStateBlock = persona->formatStatePrompt();
     } else {
         personaBlock = config_.systemPrompt;
     }
@@ -531,6 +533,7 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
     };
     neutralizeBlock(&secHead);
     neutralizeBlock(&personaBlock);
+    neutralizeBlock(&personaStateBlock);
     neutralizeBlock(&lifeBlock);
     neutralizeBlock(&jsonBlock);
     neutralizeBlock(&emoteBlock);
@@ -599,8 +602,6 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
              flags_.enableSecurity ? ContextTrimReason::Empty : ContextTrimReason::Disabled);
     addTrace(ContextSectionKind::Persona, ContextPriority::High, personaSource,
              personaBlock, ContextTrimReason::Empty);
-    addTrace(ContextSectionKind::LifeMemory, ContextPriority::Low,
-             "persona:lifeMemories", lifeBlock, ContextTrimReason::Empty);
     addTrace(ContextSectionKind::JsonInstruction, ContextPriority::High,
              "prompt:jsonInstruction", jsonBlock,
              flags_.enableJsonOutput ? ContextTrimReason::Empty : ContextTrimReason::Disabled);
@@ -611,6 +612,10 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
                  : ContextTrimReason::Disabled);
     addTrace(ContextSectionKind::Partner, ContextPriority::High,
              "prompt:partnerPromptLine", partnerBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::PersonaState, ContextPriority::High,
+             "persona:state", personaStateBlock, ContextTrimReason::Empty);
+    addTrace(ContextSectionKind::LifeMemory, ContextPriority::Low,
+             "persona:lifeMemories", lifeBlock, ContextTrimReason::Empty);
     addTrace(ContextSectionKind::GameContext, ContextPriority::High,
              "game_context:describe", gameBlock, ContextTrimReason::Empty);
     addTrace(ContextSectionKind::UserProfile, ContextPriority::Low,
@@ -726,14 +731,16 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
                  "securityHeader", secHead);
         addBlock(ContextSectionKind::Persona, ContextPriority::High,
                  personaSource.c_str(), personaBlock, "", true);
-        addBlock(ContextSectionKind::LifeMemory, ContextPriority::Low,
-                 "persona:lifeMemories", lifeBlock);
         addBlock(ContextSectionKind::JsonInstruction, ContextPriority::High,
                  "prompt:jsonInstruction", jsonBlock);
         addBlock(ContextSectionKind::EmoteInstruction, ContextPriority::Low,
                  "prompt:emoteInstruction", emoteBlock);
         addBlock(ContextSectionKind::Partner, ContextPriority::High,
                  "prompt:partnerPromptLine", partnerBlock, "", true);
+        addBlock(ContextSectionKind::PersonaState, ContextPriority::High,
+                 "persona:state", personaStateBlock);
+        addBlock(ContextSectionKind::LifeMemory, ContextPriority::Low,
+                 "persona:lifeMemories", lifeBlock);
         addBlock(ContextSectionKind::GameContext, ContextPriority::High,
                  "game_context:describe", gameBlock);
         addBlock(ContextSectionKind::UserProfile, ContextPriority::Low,
@@ -839,6 +846,8 @@ std::string PromptBuilder::buildChatMl(const std::string& userInput,
                      &toolResultBlock, 0.6, TrimPolicy::DropEntries);
         addTrimEntry(ContextSectionKind::GameContext, ContextPriority::High,
                      &gameBlock, 0.6);
+        addTrimEntry(ContextSectionKind::PersonaState, ContextPriority::High,
+                     &personaStateBlock, 0.6);
         addTrimEntry(ContextSectionKind::Persona, ContextPriority::Hard,
                      &personaBlock, 0.8, TrimPolicy::DropEntries);
         addTrimEntry(ContextSectionKind::UserInput, ContextPriority::Hard,

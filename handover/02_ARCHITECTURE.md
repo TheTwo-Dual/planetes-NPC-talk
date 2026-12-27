@@ -143,11 +143,12 @@ GenerateResult
 ```text
 <|im_start|>system
 [安全头]
-[人设 / 结构化字段]
-[人生记忆]
+[静态人设 / 结构化字段]
 [JSON 输出契约]
 [动作描写契约，仅非 JSON 模式]
 当前对话对象：...
+[角色状态 / 好感度 / 意愿]
+[人生记忆]
 【当前场景】...
 [玩家画像]
 [情绪提示]
@@ -180,6 +181,10 @@ GenerateResult
 - 全局兜底在 `nCtx >= 1024` 时强制整段不超过 `total`；裁剪顺序由
   `ContextPriority` 决定（Low -> Normal -> High -> Hard）。列表型 section
   按整行丢弃，极短单行直接丢弃，`UserInput` 始终保留并允许截断。
+- Prompt 前缀稳定：安全头、静态人设、JSON 契约、动作契约和当前对话对象
+  放在最前；好感度、情绪、意愿和人生记忆随后。这样同角色多轮对话的
+  KV 前缀可复用，CPU 上减少重复 prefill。`stage43_prefix_layout_test`
+  锁定该顺序和最小公共前缀长度。
 
 注意：当前用户输入会做 ChatML 中和；但模型生成的工具参数和 state 值
 进入 Prompt 的边界仍需要加固，见代码审查 R-01。

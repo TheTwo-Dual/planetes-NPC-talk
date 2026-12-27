@@ -3,19 +3,21 @@ Planetes NPC Dialogue Backend — Handover Manifest
 
 Generated: 2026-12-17
 Baseline branch: roadmap/p2-hybrid-forgetting
-Baseline commit: 95d46059639d00e775bb3bb301703a6ad9f29b68
+Baseline commit: 4a69ce75442f39c14e447c2bdefc3c6afb03cd10
 Previous P2 commit: 8f352ea
 Previous P1 commit: ce1ba88
 Previous P0 commit: 6c3f62e
+Feature release: v0.4.0-prefix-cache
 Hardening release: v0.3.0-hardening
-Version: 0.2.0
+Version: 0.4.0
 PR: https://github.com/TheTwo-Dual/planetes-NPC-talk/pull/1
+Feature URL: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.4.0-prefix-cache
 Hardening URL: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.3.0-hardening
 Original release: https://github.com/TheTwo-Dual/planetes-NPC-talk/releases/tag/v0.2.0
 
 Verification:
-- CTest: 58/58 passed
-- ASan+UBSan: 58/58 passed
+- CTest: 59/59 passed
+- ASan+UBSan: 59/59 passed
 - scenario_eval: 24/24 scenarios, 144/144 checks
 - validate_sft.py: 38 rows, bad 0
 - default-build warnings: 0

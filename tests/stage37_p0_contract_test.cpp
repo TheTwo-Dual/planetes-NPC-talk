@@ -54,7 +54,10 @@ int main() {
                trace.inputTokens ==
                    PromptBuilder::estimateTokens(
                        InputValidator::neutralizeChatMl("你好")));
-    expectTrue("trace_section_count", trace.sections.size() == 20);
+    expectTrue("trace_section_count", trace.sections.size() == 21);
+    expectTrue("trace_format_has_persona_state",
+               edai::formatContextTrace(trace).find("PersonaState") !=
+                   std::string::npos);
     expectTrue("trace_format_has_user_input",
                edai::formatContextTrace(trace).find("UserInput") != std::string::npos);
 

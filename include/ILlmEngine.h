@@ -11,6 +11,11 @@ public:
     virtual ~ILlmEngine() = default;
     virtual bool isReady() const = 0;
     virtual std::string generate(const std::string& prompt) = 0;
+    // Short, non-player-facing prompts (intent classification, query rewrite)
+    // use a separate KV context when the backend supports it.
+    virtual std::string generateAuxiliary(const std::string& prompt) {
+        return generate(prompt);
+    }
     virtual void generateStream(const std::string& prompt, TokenCallback callback,
                                 bool jsonMode = false) = 0;
     virtual std::string lastError() const = 0;

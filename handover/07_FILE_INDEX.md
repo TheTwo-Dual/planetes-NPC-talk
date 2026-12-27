@@ -105,7 +105,7 @@ models/                 模型目录（.gitkeep，GGUF 被忽略）
 
 ## 4. 测试
 
-57 个测试源文件，58 个 CTest 用例（`scenario_eval_test` 是第 58 个）。
+58 个测试源文件，59 个 CTest 用例（`scenario_eval_test` 是第 59 个）。
 
 主要覆盖：
 
@@ -200,6 +200,7 @@ smith.txt
 | `tools/validate_sft.py` | SFT JSONL 校验（无第三方依赖） |
 | `docs/json-contract.md` | JSON 契约完整说明 |
 | `docs/character-memory.md` | 角色记忆设计 |
+| `docs/prefix-cache.md` | CPU prefill 瓶颈、辅助 KV context 与稳定前缀设计 |
 
 ## 7. 训练
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(EnhancedDialogueAI VERSION 0.2.0 LANGUAGES CXX)
+project(EnhancedDialogueAI VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -307,6 +307,11 @@ target_link_libraries(stage41_priority_budget_test PRIVATE llm)
 add_executable(stage42_roadmap_p2_test tests/stage42_roadmap_p2_test.cpp)
 target_link_libraries(stage42_roadmap_p2_test PRIVATE knowledge_base memory_bank text_similarity)
 
+add_executable(stage43_prefix_layout_test tests/stage43_prefix_layout_test.cpp)
+target_link_libraries(stage43_prefix_layout_test PRIVATE llm)
+target_compile_definitions(stage43_prefix_layout_test PRIVATE
+    EDAI_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+
 enable_testing()
 set(EDAI_TEST_TARGETS
     stage0_platform_test
@@ -366,6 +371,7 @@ set(EDAI_TEST_TARGETS
     stage40_context_assembler_test
     stage41_priority_budget_test
     stage42_roadmap_p2_test
+    stage43_prefix_layout_test
 )
 foreach(test_name IN LISTS EDAI_TEST_TARGETS)
     if(TARGET ${test_name})

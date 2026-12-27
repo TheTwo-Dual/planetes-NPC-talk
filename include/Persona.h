@@ -67,6 +67,10 @@ public:
     std::string systemPrompt() const;
     std::string stateSnippet() const;
     std::string willingnessSnippet() const;
+    // Stable identity fields and per-turn state are split so the stable part
+    // can sit at the front of the prompt and reuse the KV prefix.
+    std::string formatStablePrompt() const;
+    std::string formatStatePrompt() const;
     std::string autoEndHint() const;
     std::string formatSelfAwareness() const;
     std::string formatStructuredPrompt() const;

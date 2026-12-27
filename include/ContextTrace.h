@@ -14,6 +14,7 @@ namespace edai {
 enum class ContextSectionKind {
     SafetyHeader,
     Persona,
+    PersonaState,
     LifeMemory,
     JsonInstruction,
     EmoteInstruction,
@@ -105,6 +106,7 @@ inline const char* contextSectionKindName(ContextSectionKind kind) {
     switch (kind) {
         case ContextSectionKind::SafetyHeader: return "SafetyHeader";
         case ContextSectionKind::Persona: return "Persona";
+        case ContextSectionKind::PersonaState: return "PersonaState";
         case ContextSectionKind::LifeMemory: return "LifeMemory";
         case ContextSectionKind::JsonInstruction: return "JsonInstruction";
         case ContextSectionKind::EmoteInstruction: return "EmoteInstruction";

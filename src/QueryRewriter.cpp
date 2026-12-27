@@ -106,7 +106,7 @@ std::string QueryRewriter::rewrite(const std::string& userInput) const {
         return std::string();
     }
     const std::string prompt = buildPrompt(cleaned);
-    const std::string output = engine_->generate(prompt);
+    const std::string output = engine_->generateAuxiliary(prompt);
     const std::string keywords = parseKeywords(output);
     if (keywords.empty()) {
         if (!output.empty() && isPolluted(firstLine(output))) {

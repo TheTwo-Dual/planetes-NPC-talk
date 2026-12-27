@@ -1,5 +1,31 @@
 # 变更记录（归档）
 
+## roadmap/p2-hybrid-forgetting — 前缀缓存优化 — 2026-12-17
+
+设计循环：提取 CPU prefill 瓶颈 -> v1 独立 router -> 反思 -> v2 辅助 KV
+context + 稳定 Prompt 前缀 -> 实现与验证。设计记录见 `docs/prefix-cache.md`。
+
+- `ILlmEngine` 新增 `generateAuxiliary()`；`LlamaCppEngine` 用共享模型权重
+  创建独立的 1024-token 辅助 context，`IntentClassifier` 和 `QueryRewriter`
+  不再覆盖主对话的 `cachedPromptTokens_`。
+- `Persona` 拆成 `formatStablePrompt()` 与 `formatStatePrompt()`；Prompt
+  顺序改为安全头/静态人设/JSON 契约/动作契约/对话对象在前，好感度、意愿、
+  人生记忆在后。人生记忆仍可按 query 排序，但不再打断静态前缀。
+- `ContextTrace` 新增 `PersonaState` section，总数 20 -> 21。
+- 新增 `tests/stage43_prefix_layout_test.cpp`：锁定 Prompt 顺序、状态/记忆
+  位于契约与对话对象之后，并要求两次不同状态的 Prompt 公共前缀 >= 800
+  字符。
+- 更新 4 份 golden prompt；`stage37` 的 section 数改为 21。
+- 真实模型实测（Index-1.9B，4 threads，n_ctx=4096）：
+  - 普通多轮 `memory_facts`：主 KV 复用 386/387 -> 580/581 tokens；
+    场景仍为 14/14 checks。
+  - 工具多轮：辅助调用使用 `[KV] aux prefix cache hit`，主 KV 复用从 7
+    tokens 提升到 580 tokens。
+  - `low_affection` / `item_grant` 的失败检查与基线一致，未观察到重排导致
+    的新增回归；`persona_boundary` 可复现通过。
+- 验证：CTest 59/59，ASan/UBSan 59/59，场景 24/24 + 144/144，
+  SFT 38 行 0 bad，`-Wall -Wextra -Wpedantic` 0 warnings。
+
 ## roadmap/p2-hybrid-forgetting — 2026-12-17
 
 路线图 P2-2 + P2-4：同时落地混合检索和记忆压缩/遗忘。
@@ -81,7 +107,7 @@
 - `PromptBuilder::lastContextTrace()` 暴露最近一次拼装的 trace；覆盖
   safety、persona、life memory、JSON/emote、scene、profile、emotion、
   summary、lore、relationship、fact、memory、tool、references、history、
-  input 共 20 个 section。
+  input 共 20 个 section（后续新增 PersonaState，当前为 21 个）。
 - 新增 `include/SchemaVersions.h`：persona v1、memory event layers v2、
   facts v1、relationship ledger v1、context trace v1。
 - 新增 `tests/stage37_p0_contract_test.cpp`：覆盖 schema 常量、空/禁用

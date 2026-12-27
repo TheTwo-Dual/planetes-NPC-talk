@@ -1,5 +1,6 @@
 #include "LlamaCppEngine.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -28,6 +29,8 @@ LlamaCppEngine::LlamaCppEngine(const LlmConfig& config)
       ready_(false),
       model_(nullptr),
       ctx_(nullptr),
+      auxCtx_(nullptr),
+      auxCtxSize_(0),
       sampler_(nullptr),
       jsonSampler_(nullptr),
       jsonMode_(false) {
@@ -106,6 +109,24 @@ void LlamaCppEngine::load() {
         return;
     }
 
+    // Auxiliary prompts are short. A separate context keeps their KV cache
+    // from evicting the main conversation prefix; model weights are shared.
+    if (config_.nCtx > 256) {
+        llama_context_params auxParams = ctxParams;
+        auxParams.n_ctx = std::min(config_.nCtx, 1024);
+        auxParams.n_batch = auxParams.n_ctx;
+        auxCtx_ = llama_init_from_model(model, auxParams);
+        if (auxCtx_ != nullptr) {
+            auxCtxSize_ = auxParams.n_ctx;
+            std::cerr << "[KV] auxiliary context ready, n_ctx=" << auxCtxSize_
+                      << std::endl;
+        } else {
+            std::cerr << "[KV] auxiliary context unavailable; auxiliary prompts "
+                         "will use the main cache"
+                      << std::endl;
+        }
+    }
+
     ready_ = true;
     rebuildSampler();
     lastError_.clear();
@@ -166,6 +187,11 @@ void LlamaCppEngine::unload() {
         llama_sampler_free(static_cast<llama_sampler*>(jsonSampler_));
         jsonSampler_ = nullptr;
     }
+    if (auxCtx_ != nullptr) {
+        llama_free(static_cast<llama_context*>(auxCtx_));
+        auxCtx_ = nullptr;
+    }
+    auxCtxSize_ = 0;
     if (ctx_ != nullptr) {
         llama_free(static_cast<llama_context*>(ctx_));
         ctx_ = nullptr;
@@ -177,6 +203,7 @@ void LlamaCppEngine::unload() {
     }
 #endif
     cachedPromptTokens_.clear();
+    auxCachedPromptTokens_.clear();
     ready_ = false;
 }
 
@@ -190,16 +217,49 @@ std::string LlamaCppEngine::generate(const std::string& prompt) {
 
 void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback callback,
                                     bool jsonMode) {
+    generateStreamImpl(ctx_, config_.nCtx, config_.nPredict, "",
+                       &cachedPromptTokens_, prompt, callback, jsonMode);
+}
+
+std::string LlamaCppEngine::generateAuxiliary(const std::string& prompt) {
+    std::string output;
+    auto callback = [&output](const std::string& piece) {
+        output += piece;
+    };
+    if (auxCtx_ != nullptr && auxCtxSize_ > 0) {
+        const int auxiliaryPredict = std::min(config_.nPredict, 64);
+        generateStreamImpl(auxCtx_, auxCtxSize_, auxiliaryPredict, "aux",
+                           &auxCachedPromptTokens_, prompt, callback, false);
+    } else {
+        // Small-context builds may not allocate the auxiliary context. Keep
+        // intent classification working, even though it shares the main cache.
+        generateStream(prompt, callback);
+    }
+    return output;
+}
+
+void LlamaCppEngine::generateStreamImpl(void* contextPtr, int nCtx, int nPredict,
+                                        const char* label,
+                                        std::vector<int>* cachedTokens,
+                                        const std::string& prompt,
+                                        TokenCallback callback, bool jsonMode) {
 #ifndef EDAI_ENABLE_LLAMA
-    lastError_ = "llama.cpp 未编译进本构建（请用 -DEDAI_ENABLE_LLAMA=ON）";
+    (void)contextPtr;
+    (void)nCtx;
+    (void)nPredict;
+    (void)label;
+    (void)cachedTokens;
     (void)prompt;
     (void)callback;
     (void)jsonMode;
+    lastError_ = "llama.cpp 未编译进本构建（请用 -DEDAI_ENABLE_LLAMA=ON）";
     return;
 #else
-    void* selectedSampler = (jsonMode || jsonMode_) ? jsonSampler_ : sampler_;
-    if (!ready_ || model_ == nullptr || ctx_ == nullptr ||
-        selectedSampler == nullptr) {
+    const bool useJsonGrammar =
+        jsonMode || ((label == nullptr || label[0] == '\0') && jsonMode_);
+    void* selectedSampler = useJsonGrammar ? jsonSampler_ : sampler_;
+    if (!ready_ || model_ == nullptr || contextPtr == nullptr ||
+        cachedTokens == nullptr || selectedSampler == nullptr) {
         if (lastError_.empty()) {
             lastError_ = "LlamaCppEngine 未就绪";
         }
@@ -207,7 +267,7 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
     }
 
     llama_model* model = static_cast<llama_model*>(model_);
-    llama_context* context = static_cast<llama_context*>(ctx_);
+    llama_context* context = static_cast<llama_context*>(contextPtr);
     llama_sampler* sampler = static_cast<llama_sampler*>(selectedSampler);
     const llama_vocab* vocab = llama_model_get_vocab(model);
     if (vocab == nullptr) {
@@ -221,8 +281,8 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         lastError_ = "llama_tokenize 失败，无法计算 prompt token 数";
         return;
     }
-    if (nPromptTokens >= config_.nCtx) {
-        lastError_ = "prompt 过长，超过 n_ctx=" + std::to_string(config_.nCtx);
+    if (nPromptTokens >= nCtx) {
+        lastError_ = "prompt 过长，超过 n_ctx=" + std::to_string(nCtx);
         return;
     }
 
@@ -240,18 +300,22 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         promptIds.push_back(static_cast<int>(tokens[i]));
     }
 
-    const int prefix = commonPrefixLength(cachedPromptTokens_, promptIds);
+    const int prefix = commonPrefixLength(*cachedTokens, promptIds);
     int nReuse = prefix;
     if (nReuse == nPromptTokens && nReuse > 0) {
         --nReuse;
     }
     if (prefix > 0) {
-        std::cerr << "[KV] prefix cache hit, 复用 " << prefix << " tokens" << std::endl;
+        std::cerr << "[KV] ";
+        if (label != nullptr && label[0] != '\0') {
+            std::cerr << label << " ";
+        }
+        std::cerr << "prefix cache hit, 复用 " << prefix << " tokens" << std::endl;
     }
 
     if (!llama_memory_seq_rm(llama_get_memory(context), 0, nReuse, -1)) {
         lastError_ = "llama_memory_seq_rm 失败，无法清理 KV cache";
-        cachedPromptTokens_.clear();
+        cachedTokens->clear();
         return;
     }
 
@@ -261,15 +325,15 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         llama_batch batch = llama_batch_get_one(tokens.data() + nReuse, nPromptTokens - nReuse);
         if (llama_decode(context, batch) != 0) {
             lastError_ = "llama_decode 失败（prompt 阶段）";
-            cachedPromptTokens_.clear();
+            cachedTokens->clear();
             return;
         }
     }
 
     std::string output;
-    output.reserve(static_cast<std::size_t>(config_.nPredict) * 4);
+    output.reserve(static_cast<std::size_t>(std::max(1, nPredict)) * 4);
     int nPos = nPromptTokens;
-    for (int i = 0; i < config_.nPredict; ++i) {
+    for (int i = 0; i < nPredict; ++i) {
         const llama_token id = llama_sampler_sample(sampler, context, -1);
         if (llama_vocab_is_eog(vocab, id)) {
             break;
@@ -279,7 +343,7 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         const int pieceLen = llama_token_to_piece(vocab, id, pieceBuf, sizeof(pieceBuf), 0, true);
         if (pieceLen < 0) {
             lastError_ = "llama_token_to_piece 失败";
-            cachedPromptTokens_.clear();
+            cachedTokens->clear();
             return;
         }
         const std::string piece(pieceBuf, static_cast<std::size_t>(pieceLen));
@@ -289,24 +353,24 @@ void LlamaCppEngine::generateStream(const std::string& prompt, TokenCallback cal
         }
 
         ++nPos;
-        if (nPos >= config_.nCtx) {
+        if (nPos >= nCtx) {
             break;
         }
         llama_token next = id;
         llama_batch batch = llama_batch_get_one(&next, 1);
         if (llama_decode(context, batch) != 0) {
             lastError_ = "llama_decode 失败（生成阶段）";
-            cachedPromptTokens_.clear();
+            cachedTokens->clear();
             return;
         }
     }
 
     if (output.empty()) {
         lastError_ = "模型推理返回空文本";
-        cachedPromptTokens_.clear();
+        cachedTokens->clear();
         return;
     }
-    cachedPromptTokens_ = promptIds;
+    *cachedTokens = promptIds;
     lastError_.clear();
 #endif
 }

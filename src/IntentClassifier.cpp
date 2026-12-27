@@ -96,6 +96,6 @@ IntentClassifier::Result IntentClassifier::classify(const std::string& userInput
         return noneResult(std::string());
     }
     const std::string prompt = buildPrompt(userInput);
-    const std::string output = engine_->generate(prompt);
+    const std::string output = engine_->generateAuxiliary(prompt);
     return parseOutput(output);
 }

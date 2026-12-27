@@ -197,6 +197,16 @@ contract when `jsonMode_` is on and the prompt contains `"dialogue"`.
   JSON reminder before `<|im_end|>` and the first-turn few-shot only when JSON
   mode is on and history is empty. `stage40_context_assembler_test` covers the
   envelope; golden prompts cover `PromptBuilder` end to end.
+- Prompt order is prefix-stability-sensitive: safety header, static persona,
+  JSON/emote contracts and dialogue partner come first; `Persona::formatStatePrompt()`
+  (affection/mood/willingness) and `lifeMemories` come after them. Do not move
+  volatile state back into the static prefix; it breaks KV reuse on CPU.
+  `stage43_prefix_layout_test` pins the order and a minimum common prefix.
+- `IntentClassifier` and `QueryRewriter` call `ILlmEngine::generateAuxiliary()`.
+  `LlamaCppEngine` serves those short prompts from a separate 1024-token
+  `auxCtx_`/`auxCachedPromptTokens_`, so classification does not evict the main
+  prompt cache. If the auxiliary context cannot be allocated, the call falls
+  back to the main context.
 - `include/SchemaVersions.h` is the schema anchor: persona v1, persona state v1,
   memory event layers v2, facts v1, relationship ledger v1, schedule v1,
   context trace v1. New writes start with `#schema=<name>.v<n>`. Loaders still
@@ -265,6 +275,8 @@ envelope, JSON reminder/few-shot rules, trace text/JSON, and `/context`.
 dropping low-priority sections before hard user input, and the budget bound.
 `stage42_roadmap_p2_test` covers deterministic embeddings, cross-language
 aliases, exact/semantic/hybrid retrieval and importance-aware forgetting.
+`stage43_prefix_layout_test` covers the stable-prefix prompt order, the
+PersonaState section, and a minimum common prefix across two states.
 
 `scenario_eval_test` runs `testdata/scenarios/*.scn` through the `scenario_eval`
 CLI in Mock mode and checks the JSON report contains `contextTrace` sections. It covers persona boundaries, memory recall, malformed JSON,

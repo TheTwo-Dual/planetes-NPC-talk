@@ -486,7 +486,7 @@ std::string Persona::formatSelfAwareness() const {
     return oss.str();
 }
 
-std::string Persona::formatStructuredPrompt() const {
+std::string Persona::formatStablePrompt() const {
     std::ostringstream oss;
     bool wrote = false;
 
@@ -587,9 +587,11 @@ std::string Persona::formatStructuredPrompt() const {
         wrote = true;
     }
 
-    if (wrote) {
-        oss << "\n";
-    }
+    return oss.str();
+}
+
+std::string Persona::formatStatePrompt() const {
+    std::ostringstream oss;
     oss << stateSnippet();
     oss << "\n" << willingnessSnippet();
     const std::string endHint = autoEndHint();
@@ -597,6 +599,18 @@ std::string Persona::formatStructuredPrompt() const {
         oss << "\n" << endHint;
     }
     return oss.str();
+}
+
+std::string Persona::formatStructuredPrompt() const {
+    const std::string stable = formatStablePrompt();
+    const std::string state = formatStatePrompt();
+    if (state.empty()) {
+        return stable;
+    }
+    if (stable.empty()) {
+        return state;
+    }
+    return stable + "\n" + state;
 }
 
 std::string Persona::formatFields() const {
